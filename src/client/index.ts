@@ -150,6 +150,8 @@ export class Wallet {
    * same subject and currency returns the current balance and credits nothing.
    * Throws `INVALID_AMOUNT`, `INVALID_ARGUMENT`, `INVALID_MAX`,
    * `BALANCE_OVERFLOW`, `IDEMPOTENCY_KEY_REUSED` or `INVALID_REGEN`.
+   * `INVALID_ARGUMENT` covers empty strings and values over the length limits:
+   * 256 for identifiers and keys, 1024 for `reason`, in UTF-16 code units.
    */
   earn(
     ctx: RunMutationCtx,
@@ -175,7 +177,8 @@ export class Wallet {
    * currency credits nothing while the key is recorded (at least 7 days). Use
    * after the host has verified an IAP / Stripe purchase. Returns the new
    * balance.
-   * Same errors as {@link Wallet.earn}.
+   * Same errors as {@link Wallet.earn}: an `idempotencyKey` over 256 UTF-16
+   * code units throws `INVALID_ARGUMENT`.
    */
   grant(
     ctx: RunMutationCtx,
@@ -196,6 +199,8 @@ export class Wallet {
    * Returns `{ ok: false, code: "INSUFFICIENT" }` when the balance is short.
    * Throws `INVALID_AMOUNT`, `INVALID_ARGUMENT`, `IDEMPOTENCY_KEY_REUSED` or
    * `INVALID_REGEN`.
+   * `INVALID_ARGUMENT` covers empty strings and values over the length limits:
+   * 256 for identifiers and keys, 1024 for `reason`, in UTF-16 code units.
    */
   spend(
     ctx: RunMutationCtx,
@@ -221,6 +226,8 @@ export class Wallet {
    * `{ ok: false, code }` with `INSUFFICIENT` or `SELF_TRANSFER`. Has no
    * idempotency key. Throws `INVALID_AMOUNT`, `INVALID_ARGUMENT`, `INVALID_MAX`,
    * `BALANCE_OVERFLOW` or `INVALID_REGEN`.
+   * `INVALID_ARGUMENT` covers empty strings and values over the length limits:
+   * 256 for identifiers and keys, 1024 for `reason`, in UTF-16 code units.
    */
   transfer(
     ctx: RunMutationCtx,

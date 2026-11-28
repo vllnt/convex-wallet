@@ -1066,3 +1066,30 @@ describe("wallet — history edge cases", () => {
     expect(h).toHaveLength(2);
   });
 });
+
+describe("wallet — grant length caps (through the client)", () => {
+  const grant = { subjectRef: "u1", currency: "coins", amount: 5, reason: "iap", idempotencyKey: "order_1" };
+  const fields = [
+    ["subjectRef", 256],
+    ["currency", 256],
+    ["reason", 1024],
+    ["idempotencyKey", 256],
+  ] as const;
+
+  test.each(fields)("grant accepts %s at %i characters", async (field, limit) => {
+    const t = setup();
+    const args = { ...grant, [field]: "x".repeat(limit) };
+    expect(await t.mutation(api.example.grant, args)).toEqual({ balance: 5 });
+    expect(await t.query(api.example.historyCall, { subjectRef: args.subjectRef, currency: args.currency })).toHaveLength(1);
+  });
+
+  test.each(fields)("grant rejects %s over %i characters and writes nothing", async (field, limit) => {
+    const t = setup();
+    const args = { ...grant, [field]: "x".repeat(limit + 1) };
+    await expect(t.mutation(api.example.grant, args)).rejects.toMatchObject({
+      data: { code: "INVALID_ARGUMENT", message: `${field} must be at most ${String(limit)} characters` },
+    });
+    expect(await t.query(api.example.balancesCall, { subjectRef: args.subjectRef })).toEqual([]);
+    expect(await t.query(api.example.historyCall, { subjectRef: args.subjectRef, currency: args.currency })).toEqual([]);
+  });
+});

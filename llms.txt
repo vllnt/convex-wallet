@@ -18,7 +18,9 @@ lazily from the server clock, `max` clamps credits. `grant` (and `earn` or
 while the key is recorded (at least 7 days); `transfer` has no key. Invalid input throws: `INVALID_AMOUNT` and
 `INVALID_REGEN` as plain `Error`; `INVALID_ARGUMENT`, `INVALID_MAX`,
 `INVALID_LIMIT`, `BALANCE_OVERFLOW` and `IDEMPOTENCY_KEY_REUSED` as
-`ConvexError` with `data.code`. `history` returns at most 1000 rows (default
+`ConvexError` with `data.code`. Writes reject identifiers and keys longer
+than 256 and `reason` longer than 1024 (UTF-16 code units) with
+`INVALID_ARGUMENT`; older longer rows stay readable. `history` returns at most 1000 rows (default
 50). An hourly internal sweep deletes ledger rows after 90 days and clears
 idempotency keys after 7 days; neither is configurable. The host owns auth,
 identity and payment verification; the component never processes payments.
