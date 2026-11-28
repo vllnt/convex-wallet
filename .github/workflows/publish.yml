@@ -1,24 +1,14 @@
 name: Publish
 
-# Canary (@canary dist-tag only): a push to main touching the package or its shipped
-# docs, or a manual run on main. Stable (@latest): only a pushed vX.Y.Z tag whose commit is
-# on main and matches package.json and a CHANGELOG.md entry. Both use npm trusted
-# publishing (OIDC) with provenance; this workflow holds no npm token.
+# Canary (@canary dist-tag only): every push to main, or a manual run on main.
+# Stable (@latest): only a pushed vX.Y.Z tag whose commit is on main and matches
+# package.json and a CHANGELOG.md entry. Both use npm trusted publishing (OIDC)
+# with provenance; this workflow holds no npm token.
 
 on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
-    # Not evaluated for tag pushes.
-    paths:
-      - "src/**"
-      - "docs/**"
-      - "README.md"
-      - "CHANGELOG.md"
-      - "llms.txt"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/publish.yml"
   workflow_dispatch:
 
 concurrency:
@@ -37,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - run: corepack enable
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -63,7 +53,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - run: corepack enable
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -105,7 +95,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - run: corepack enable
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
