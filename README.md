@@ -409,7 +409,9 @@ Convex argument validation before the component runs.
   throws `INVALID_ARGUMENT` and changes nothing. A retry of an event first
   recorded with a key over 256 also throws instead of returning the replay.
   Hash `idempotencyKey` only for new events: a hashed retry key would not match
-  the stored key, so the event would be applied twice.
+  the stored key, so the event would be applied twice. A balance held under a
+  ref longer than 256 can be read but not changed after the upgrade: move it to
+  a shorter ref with `transfer` on 0.1.0 before upgrading.
 - Queries (`balance`, `balances`, `history`) do not reject empty or long
   strings; they return `0`, empty arrays or the stored rows.
 - The internal sweep (`pruneLedger`) cannot be called by the host.

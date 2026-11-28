@@ -67,7 +67,8 @@ export interface RegenConfig {
 
 /**
  * Thrown (as a `ConvexError` with `data.code`) when a required string argument
- * (`subjectRef`, `currency`, `reason`, `idempotencyKey`) is empty.
+ * (`subjectRef`, `fromRef`, `toRef`, `currency`, `reason`, `idempotencyKey`) is
+ * empty, or longer than 256 UTF-16 code units (1024 for `reason`).
  */
 export const INVALID_ARGUMENT = "INVALID_ARGUMENT";
 

@@ -68,7 +68,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `INVALID_ARGUMENT` and changes nothing, and a retry of an event first recorded
   with a key over 256 throws instead of returning the replay. Shorten or hash
   longer values in the host before upgrading; hash `idempotencyKey` only for
-  new events, or a retry of an old event is applied twice.
+  new events, or a retry of an old event is applied twice. A balance already
+  held under a ref longer than 256 can be read but not changed after the
+  upgrade, so move it to a shorter ref with `transfer` on 0.1.0 first.
 - Schema (additive, no migration): `ledger` rows gain an optional `noKey` field
   and a `by_no_key_created` index used by the idempotency-key sweep. New rows
   written without a key get `noKey: true`; rows written before this release have
