@@ -76,10 +76,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- `Wallet.balances` threw on every call when the client configured `regen` for a
-  currency whose name is not a valid Convex field name (for example `énergie` or
-  `$gems`), because the rules were sent as an object keyed by currency. They are
-  now sent as a list, so any currency string works.
+- `Wallet.balances` threw on every call in two cases: when the client configured
+  `regen` for a currency whose name is not a valid Convex field name (for example
+  `énergie` or `$gems`), because the rules were sent as an object keyed by
+  currency; and, with or without `regen`, when the subject held a currency named
+  like a built-in object property (for example `constructor` or `toString`),
+  which threw `INVALID_REGEN`. The rules are now sent as a list and looked up by
+  exact name, so any currency string works.
 - Idempotency keys could stay remembered for up to 90 days instead of 7. The
   expiry sweep re-read the same oldest 256 rows aged 7 to 90 days every hour
   (cleared rows stayed in its range) and had no continuation, so with a larger

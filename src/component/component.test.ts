@@ -490,5 +490,24 @@ describe("wallet component - balances regen rules", () => {
         { currency: "coins", amount: 1 },
       ]),
     );
+    expect(all).toHaveLength(2);
+  });
+
+  test("balances ignores built-in object names such as constructor or toString", async () => {
+    const t = setup();
+    for (const currency of ["constructor", "toString"]) {
+      await seed(t, currency);
+    }
+    setClock(2500);
+    for (const regen of [undefined, { energy: rule }, [{ currency: "energy", regen: rule }]]) {
+      const all = await t.query(api.queries.balances, { subjectRef: "u", regen });
+      expect(all).toHaveLength(2);
+      expect(all).toEqual(
+        expect.arrayContaining([
+          { currency: "constructor", amount: 1 },
+          { currency: "toString", amount: 1 },
+        ]),
+      );
+    }
   });
 });
