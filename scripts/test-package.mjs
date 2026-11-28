@@ -28,8 +28,10 @@ if (
   metadata === null ||
   !("name" in metadata) ||
   !("version" in metadata) ||
+  !("packageManager" in metadata) ||
   typeof metadata.name !== "string" ||
-  typeof metadata.version !== "string"
+  typeof metadata.version !== "string" ||
+  typeof metadata.packageManager !== "string"
 )
   throw new Error("invalid package metadata");
 const tarball = `${metadata.name.replace("@", "").replace("/", "-")}-${metadata.version}.tgz`;
@@ -51,9 +53,12 @@ const bundler = [
 ];
 try {
   run("pnpm", ["pack", "--pack-destination", temporary], root);
+  // Same pnpm as the repository. Without packageManager, Corepack (CI enables it)
+  // picks a pnpm of its own choosing, outside the repository's pin.
   writeFileSync(
     join(temporary, "package.json"),
     JSON.stringify({
+      packageManager: metadata.packageManager,
       pnpm: { ignoredBuiltDependencies: ["esbuild"] },
       private: true,
       type: "module",

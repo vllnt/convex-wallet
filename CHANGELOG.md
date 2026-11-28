@@ -100,25 +100,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `scripts/check-documentation.mjs`, and type-checks and runs every README
   example against the installed tarball. Comments only in `src/`; runtime
   behaviour is unchanged.
-- Canary releases publish on every push to `main` that touches the package or
-  its shipped docs, without a repository-variable gate. They still use the
-  `canary` dist-tag only.
+- Every push to `main` publishes a canary, without a repository-variable gate.
+  Canaries still use the `canary` dist-tag only.
 - Tooling: pnpm 10 with a release-age gate, tag-only stable releases with npm
   provenance, pinned CI actions, patched transitive dependencies.
 - Release safety: the publish workflow runs `pnpm test:package` before every
   canary and stable publish. The 7-day release-age gate (`@vllnt/*` exempt)
   moved from the `package.json` `pnpm` field, which pnpm 10 ignores, to
-  `pnpm-workspace.yaml`; Renovate also waits 7 days. The package-contents test
-  suite also covers packed `.test.mts` and `.test.cts` files.
+  `pnpm-workspace.yaml`. Dependency updates are a manual pass under the same
+  7-day rule; there is no update bot. The package-contents test suite also
+  covers packed `.test.mts` and `.test.cts` files.
 - `pnpm test:package` installs its consumer project under the same 7-day
-  release-age gate (`@vllnt/*` exempt) as the repository, and Renovate exempts
-  `@vllnt/*` from its 7-day wait, matching pnpm.
+  release-age gate (`@vllnt/*` exempt) and the same pnpm version as the
+  repository.
 - The component is now built and tested against `convex` 1.51 and `convex-test`
   0.0.73 (was 1.50 and 0.0.71). The `convex` peer range stays `^1.45.0`, and the
   published JavaScript and type declarations are unchanged.
 - Development tooling: eslint 10, vitest 5.1.1, jsdom 31, pnpm 10.34.9 and
   `@vllnt/typescript` 3 (with its new strict flags except
   `exactOptionalPropertyTypes`, which stays off for now).
+- Internal: CI and publish set up pnpm through Corepack, so every action in
+  `ci.yml` and `publish.yml` is GitHub's own and pinned to a commit; the Privacy
+  Guard's `checkout` and `setup-node` are pinned to commits too. CI cancels
+  superseded pull-request runs only, never runs on `main`.
 
 ## [0.1.0] - 2026-09-01
 
