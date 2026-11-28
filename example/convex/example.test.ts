@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, components } from "./_generated/api.js";
 import schema from "./schema.js";
 import { register } from "../../src/test.js";
+import { Wallet } from "../../src/client/index.js";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -1113,5 +1114,39 @@ describe("wallet — grant length caps (through the client)", () => {
     });
     expect(await t.query(api.example.balancesCall, { subjectRef: args.subjectRef })).toEqual([]);
     expect(await t.query(api.example.historyCall, { subjectRef: args.subjectRef, currency: args.currency })).toEqual([]);
+  });
+});
+
+describe("wallet — client options fail where the docs say", () => {
+  test("a defaultHistoryLimit outside 1..1000 throws INVALID_LIMIT on history", async () => {
+    const t = setup();
+    for (const defaultHistoryLimit of [0, 1001]) {
+      const wallet = new Wallet(components.wallet, { defaultHistoryLimit });
+      await expect(
+        t.run((ctx) => wallet.history(ctx, "u1", "coins")),
+      ).rejects.toMatchObject({ data: { code: "INVALID_LIMIT" } });
+    }
+  });
+
+  test("an invalid regen rule throws INVALID_REGEN on spend, transfer and balances", async () => {
+    vi.useFakeTimers();
+    try {
+      setClock(0);
+      const t = setup();
+      const bad = new Wallet(components.wallet, {
+        currencies: { energy: { regen: { amount: 1, intervalMs: 0, cap: 5 } } },
+      });
+      await t.run((ctx) => bad.earn(ctx, "u1", "energy", 3, "seed"));
+      setClock(1500);
+      await expect(t.run((ctx) => bad.spend(ctx, "u1", "energy", 1, "r"))).rejects.toThrow("INVALID_REGEN");
+      await expect(t.run((ctx) => bad.transfer(ctx, "u1", "u2", "energy", 1, "r"))).rejects.toThrow(
+        "INVALID_REGEN",
+      );
+      await expect(t.run((ctx) => bad.balances(ctx, "u1"))).rejects.toThrow("INVALID_REGEN");
+      const plain = new Wallet(components.wallet);
+      expect(await t.run((ctx) => plain.balance(ctx, "u1", "energy"))).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
