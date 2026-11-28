@@ -67,7 +67,11 @@ function assertBounded(name: string, value: string, max: number): void {
   }
 }
 
-/** Validate the string identifiers shared by every value-moving mutation. */
+/**
+ * Validate the string identifiers shared by every value-moving mutation:
+ * non-empty, at most 256 UTF-16 code units (`.length`) for refs, `currency` and
+ * `idempotencyKey`, at most 1024 for `reason`. Throws `INVALID_ARGUMENT`.
+ */
 function assertIdentifiers(
   args: { currency: string; reason: string; idempotencyKey?: string },
   subjects: Record<string, string>,
@@ -97,6 +101,8 @@ function assertSameDirection(seen: { delta: number }, debit: boolean): void {
  * supplied and already recorded for this `(subjectRef, currency)`, this is a
  * no-op replay — the current (regen-aware) balance is returned without
  * double-crediting. A credit that would exceed `max` is clamped to `max`.
+ * Throws `INVALID_ARGUMENT` for an empty string, a ref, `currency` or
+ * `idempotencyKey` over 256 UTF-16 code units, or a `reason` over 1024.
  */
 export const earn = mutation({
   args: {
@@ -180,6 +186,8 @@ export const earn = mutation({
  * Debit `amount` of `currency` from `subjectRef`. Never goes negative — when
  * the (regen-aware) balance is short, returns `{ ok: false, code:
  * "INSUFFICIENT" }` while still persisting any regen that accrued.
+ * Throws `INVALID_ARGUMENT` for an empty string, a ref, `currency` or
+ * `idempotencyKey` over 256 UTF-16 code units, or a `reason` over 1024.
  */
 export const spend = mutation({
   args: {
@@ -255,6 +263,8 @@ export const spend = mutation({
  * success credits the receiver (clamped to `max`) and ledgers both legs.
  * `fromRef === toRef` is rejected with `SELF_TRANSFER` (never double-touches one
  * row). Returns the sender's new balance.
+ * Throws `INVALID_ARGUMENT` for an empty string, a ref, `currency` or
+ * `idempotencyKey` over 256 UTF-16 code units, or a `reason` over 1024.
  */
 export const transfer = mutation({
   args: {

@@ -351,7 +351,7 @@ Invalid input throws. Most codes are a `ConvexError` whose `data` is
 | Code                     | Thrown as     | Message                                                         | Cause                                                                                                                      | Fix                                                                             |
 | ------------------------ | ------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `INVALID_AMOUNT`         | `Error`       | `INVALID_AMOUNT`                                                | `earn`, `grant`, `spend` or `transfer` got an `amount` that is `0`, negative, `NaN`, `Infinity` or above 2^53 - 1          | Pass a positive finite amount; use integer minor units such as cents            |
-| `INVALID_ARGUMENT`       | `ConvexError` | `<name> must not be empty`                                      | `subjectRef`, `fromRef`, `toRef`, `currency`, `reason` or `idempotencyKey` is `""` on `earn`, `grant`, `spend`, `transfer` | Pass non-empty strings                                                          |
+| `INVALID_ARGUMENT`       | `ConvexError` | `<name> must not be empty` or `<name> must be at most N characters` | On `earn`, `grant`, `spend` or `transfer`: `subjectRef`, `fromRef`, `toRef`, `currency`, `reason` or `idempotencyKey` is `""`, or an identifier or key is longer than 256 characters, or `reason` longer than 1024 (UTF-16 code units) | Pass non-empty strings within the limits; shorten or hash longer values in the host (see Limits and gotchas) |
 | `INVALID_MAX`            | `ConvexError` | `max must be a number >= 0`                                     | A currency's `max` is `NaN` or negative (checked by `earn`, `grant`, `transfer`)                                           | Fix `currencies[currency].max` in `WalletOptions`                               |
 | `INVALID_REGEN`          | `Error`       | `INVALID_REGEN`                                                 | A `regen` rule has an `amount`, `intervalMs` or `cap` that is not finite or not above 0, applied to an existing balance    | Fix `currencies[currency].regen`; all three fields must be finite and above 0   |
 | `INVALID_LIMIT`          | `ConvexError` | `limit must be an integer between 1 and 1000`                   | `history` got a `limit` (or `defaultHistoryLimit`) that is not an integer from 1 through 1000                              | Pass an integer from 1 through 1000                                             |
@@ -397,8 +397,21 @@ Convex argument validation before the component runs.
   one client and import it.
 - An invalid `regen` rule is not rejected on the first credit or when the
   balance row is missing; it throws `INVALID_REGEN` once regen applies.
-- Queries (`balance`, `balances`, `history`) do not reject empty strings; they
-  return `0` or empty arrays.
+- `earn`, `grant`, `spend` and `transfer` reject `subjectRef`, `fromRef`,
+  `toRef`, `currency` and `idempotencyKey` longer than 256, and `reason` longer
+  than 1024, with `INVALID_ARGUMENT`. Length is JavaScript `.length` (UTF-16
+  code units): an emoji outside the Basic Multilingual Plane such as 😀 counts
+  as 2, `é` counts as 1. Fix: shorten or hash the value in the host before the
+  call.
+- Rows stored by 0.1.0 with longer values stay readable: `balance`, `balances`
+  and `history` return them and the sweep still prunes them. Any write that
+  names such a value (for example `earn` on a 300-character `subjectRef`)
+  throws `INVALID_ARGUMENT` and changes nothing. A retry of an event first
+  recorded with a key over 256 also throws instead of returning the replay.
+  Hash `idempotencyKey` only for new events: a hashed retry key would not match
+  the stored key, so the event would be applied twice.
+- Queries (`balance`, `balances`, `history`) do not reject empty or long
+  strings; they return `0`, empty arrays or the stored rows.
 - The internal sweep (`pruneLedger`) cannot be called by the host.
 
 ## Compatibility

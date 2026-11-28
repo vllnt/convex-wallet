@@ -67,7 +67,8 @@ same key for another subject or currency is independent. A key already used by
 
 Throws `INVALID_AMOUNT` (not a finite number in `(0, 2^53 - 1]`),
 `INVALID_ARGUMENT` (empty `subjectRef`, `currency`, `reason` or
-`idempotencyKey`), `INVALID_MAX`, `BALANCE_OVERFLOW` (balance or lifetime earned
+`idempotencyKey`; `subjectRef`, `currency` or `idempotencyKey` longer than 256,
+or `reason` longer than 1024, in UTF-16 code units), `INVALID_MAX`, `BALANCE_OVERFLOW` (balance or lifetime earned
 past 2^53 - 1), `IDEMPOTENCY_KEY_REUSED` or `INVALID_REGEN`.
 
 ```ts
@@ -85,7 +86,8 @@ grant(ctx, subjectRef: string, currency: string, amount: number, reason: string,
 `earn` with a required `idempotencyKey`: a replay of the key for the same
 subject and currency credits nothing while the key is recorded (at least 7 days;
 see Maintenance). Call it after the host has verified a purchase, keyed on the
-receipt id. Same errors as `earn`.
+receipt id. Same errors as `earn`, so a receipt id longer than 256 code units
+throws `INVALID_ARGUMENT`.
 
 ```ts
 const { balance } = await wallet.grant(
@@ -113,8 +115,8 @@ With `opts.idempotencyKey`, a recorded key for the same `(subjectRef, currency)`
 returns `{ ok: true, balance }` with the current balance and debits nothing. A
 key already used by `earn` or `grant` throws `IDEMPOTENCY_KEY_REUSED`.
 
-Throws `INVALID_AMOUNT`, `INVALID_ARGUMENT`, `IDEMPOTENCY_KEY_REUSED` or
-`INVALID_REGEN`.
+Throws `INVALID_AMOUNT`, `INVALID_ARGUMENT` (empty, or the same length limits
+as `earn`), `IDEMPOTENCY_KEY_REUSED` or `INVALID_REGEN`.
 
 ```ts
 const result = await wallet.spend(ctx, subjectRef, "energy", 1, "round");
@@ -135,7 +137,8 @@ clamped to `max`, so the receiver can gain less than the sender lost; the
 receiver's ledger `delta` is the actual increase. There is no idempotency key.
 
 Throws `INVALID_AMOUNT`, `INVALID_ARGUMENT` (empty `fromRef`, `toRef`,
-`currency` or `reason`), `INVALID_MAX`, `BALANCE_OVERFLOW` or `INVALID_REGEN`.
+`currency` or `reason`; `fromRef`, `toRef` or `currency` longer than 256, or
+`reason` longer than 1024), `INVALID_MAX`, `BALANCE_OVERFLOW` or `INVALID_REGEN`.
 
 ```ts
 const result = await wallet.transfer(ctx, fromRef, toRef, "coins", 25, "gift");
@@ -336,7 +339,7 @@ type a parameter that receives the component.
 | `SELF_TRANSFER`          | returned in `SpendResult.code`            | `transfer` with `fromRef === toRef`                                                            |
 | `INVALID_AMOUNT`         | thrown `Error`, message contains the code | `amount` is not a finite number in `(0, 2^53 - 1]`                                             |
 | `INVALID_REGEN`          | thrown `Error`, message contains the code | a regen `amount`, `intervalMs` or `cap` is not finite or not above 0, when regen applies       |
-| `INVALID_ARGUMENT`       | thrown `ConvexError`, `data.code`         | an identifier, `reason` or `idempotencyKey` is `""` on `earn` / `grant` / `spend` / `transfer` |
+| `INVALID_ARGUMENT`       | thrown `ConvexError`, `data.code`         | on `earn` / `grant` / `spend` / `transfer`: an identifier, `reason` or `idempotencyKey` is `""` (`<name> must not be empty`), or an identifier or key is longer than 256 or `reason` longer than 1024 UTF-16 code units (`<name> must be at most N characters`) |
 | `INVALID_MAX`            | thrown `ConvexError`, `data.code`         | a currency `max` is `NaN` or negative                                                          |
 | `INVALID_LIMIT`          | thrown `ConvexError`, `data.code`         | `history` limit is not an integer from 1 through 1000                                          |
 | `BALANCE_OVERFLOW`       | thrown `ConvexError`, `data.code`         | a credit would push a balance or lifetime earned past 2^53 - 1                                 |

@@ -8,9 +8,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **Breaking:** reject identifiers longer than 256 characters and a `reason` longer than 1024
-  characters on `earn`, `spend` and `transfer` (`INVALID_ARGUMENT`), bounding stored row and
-  index-key size. Hosts with longer values must shorten or hash them before upgrading.
 - Idempotency keys could stay remembered for up to 90 days instead of 7. The
   expiry sweep re-read the same oldest 256 rows aged 7 to 90 days every hour
   (cleared rows stayed in its range) and had no continuation, so with a larger
@@ -60,6 +57,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** `earn`, `grant`, `spend` and `transfer` reject `subjectRef`,
+  `fromRef`, `toRef`, `currency` and `idempotencyKey` longer than 256, and
+  `reason` longer than 1024, with `INVALID_ARGUMENT`
+  (`<name> must be at most N characters`). Length is JavaScript `.length`
+  (UTF-16 code units: an emoji outside the Basic Multilingual Plane counts as 2,
+  `é` as 1). This bounds stored row and index-key size. Rows stored earlier with
+  longer values stay readable by `balance`, `balances` and `history`, and the
+  sweep still prunes them; a write that names such a value now throws
+  `INVALID_ARGUMENT` and changes nothing, and a retry of an event first recorded
+  with a key over 256 throws instead of returning the replay. Shorten or hash
+  longer values in the host before upgrading; hash `idempotencyKey` only for
+  new events, or a retry of an old event is applied twice.
 - Schema (additive, no migration): `ledger` rows gain an optional `noKey` field
   and a `by_no_key_created` index used by the idempotency-key sweep. New rows
   written without a key get `noKey: true`; rows written before this release have
