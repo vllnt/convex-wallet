@@ -19,11 +19,18 @@ export const regenArg = v.optional(
  */
 export const maxArg = v.optional(v.number());
 
-/** Per-currency regen map for the multi-currency {@link queries.balances} read. */
+const regenObject = v.object({ amount: v.number(), intervalMs: v.number(), cap: v.number() });
+
+/**
+ * Per-currency regen rules for the multi-currency {@link queries.balances} read.
+ * The client sends a list of `{ currency, regen }`, because a currency is an
+ * opaque string and need not be a valid Convex field name (`é`, a leading `$`).
+ * The record form is still accepted from direct callers.
+ */
 export const regenMapArg = v.optional(
-  v.record(
-    v.string(),
-    v.object({ amount: v.number(), intervalMs: v.number(), cap: v.number() }),
+  v.union(
+    v.array(v.object({ currency: v.string(), regen: regenObject })),
+    v.record(v.string(), regenObject),
   ),
 );
 

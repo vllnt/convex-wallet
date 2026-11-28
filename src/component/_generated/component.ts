@@ -93,10 +93,15 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "query",
         "internal",
         {
-          regen?: Record<
-            string,
-            { amount: number; cap: number; intervalMs: number }
-          >;
+          regen?:
+            | Array<{
+                currency: string;
+                regen: { amount: number; cap: number; intervalMs: number };
+              }>
+            | Record<
+                string,
+                { amount: number; cap: number; intervalMs: number }
+              >;
           subjectRef: string;
         },
         Array<{ amount: number; currency: string }>,

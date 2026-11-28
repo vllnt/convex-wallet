@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import { query } from "./_generated/server.js";
-import { applyRegen } from "../shared.js";
+import { applyRegen, type RegenConfig } from "../shared.js";
 import { balanceEntry, ledgerDoc, regenArg, regenMapArg } from "./validators.js";
 
 const MAX_HISTORY_LIMIT = 1000;
@@ -48,22 +48,28 @@ export const balance = query({
 
 /**
  * Multi-currency overview for `subjectRef`, regen-aware. The client passes its
- * per-currency `regen` map so each row is projected exactly as {@link balance}
- * would — no stale divergence. A currency absent from the map is static.
+ * per-currency `regen` rules (a `{ currency, regen }` list, or a record) so each
+ * row is projected exactly as {@link balance} would — no stale divergence. A
+ * currency without a rule is static.
  */
 export const balances = query({
   args: { subjectRef: v.string(), regen: regenMapArg },
   returns: v.array(balanceEntry),
   handler: async (ctx, args) => {
     const now = Date.now();
-    const regenMap = args.regen ?? {};
+    const regen = args.regen ?? [];
+    const regenMap = new Map(
+      Array.isArray(regen)
+        ? regen.map((entry): [string, RegenConfig] => [entry.currency, entry.regen])
+        : Object.entries(regen),
+    );
     const rows = await ctx.db
       .query("balances")
       .withIndex("by_subject_currency", (q) => q.eq("subjectRef", args.subjectRef))
       .collect();
     return rows.map((row) => ({
       currency: row.currency,
-      amount: applyRegen(row.amount, row.lastRegenAt, now, regenMap[row.currency])
+      amount: applyRegen(row.amount, row.lastRegenAt, now, regenMap.get(row.currency))
         .amount,
     }));
   },

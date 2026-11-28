@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, components } from "./_generated/api.js";
 import schema from "./schema.js";
 import { register } from "../../src/test.js";
+import { Wallet } from "../../src/client/index.js";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -580,6 +581,28 @@ describe("wallet — balance / balances", () => {
     const all = await t.query(api.example.balancesPlain, { subjectRef: "pp" });
     expect(all).toEqual([{ currency: "coins", amount: 4 }]);
   });
+
+  test("balances works with regen currencies named é… or $…, and applies their regen", async () => {
+    vi.useFakeTimers();
+    try {
+      setClock(0);
+      const t = setup();
+      expect(await t.query(api.example.balancesNamed, { subjectRef: "nn" })).toEqual([]);
+      await t.mutation(api.example.earnNamed, { subjectRef: "nn", currency: "énergie", amount: 1 });
+      await t.mutation(api.example.earnNamed, { subjectRef: "nn", currency: "$gems", amount: 1 });
+      setClock(2500);
+      const all = await t.query(api.example.balancesNamed, { subjectRef: "nn" });
+      expect(all).toEqual(
+        expect.arrayContaining([
+          { currency: "énergie", amount: 3 },
+          { currency: "$gems", amount: 5 },
+        ]),
+      );
+      expect(all).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("wallet — history", () => {
@@ -1091,5 +1114,39 @@ describe("wallet — grant length caps (through the client)", () => {
     });
     expect(await t.query(api.example.balancesCall, { subjectRef: args.subjectRef })).toEqual([]);
     expect(await t.query(api.example.historyCall, { subjectRef: args.subjectRef, currency: args.currency })).toEqual([]);
+  });
+});
+
+describe("wallet — client options fail where the docs say", () => {
+  test("a defaultHistoryLimit outside 1..1000 throws INVALID_LIMIT on history", async () => {
+    const t = setup();
+    for (const defaultHistoryLimit of [0, 1001]) {
+      const wallet = new Wallet(components.wallet, { defaultHistoryLimit });
+      await expect(
+        t.run((ctx) => wallet.history(ctx, "u1", "coins")),
+      ).rejects.toMatchObject({ data: { code: "INVALID_LIMIT" } });
+    }
+  });
+
+  test("an invalid regen rule throws INVALID_REGEN on spend, transfer and balances", async () => {
+    vi.useFakeTimers();
+    try {
+      setClock(0);
+      const t = setup();
+      const bad = new Wallet(components.wallet, {
+        currencies: { energy: { regen: { amount: 1, intervalMs: 0, cap: 5 } } },
+      });
+      await t.run((ctx) => bad.earn(ctx, "u1", "energy", 3, "seed"));
+      setClock(1500);
+      await expect(t.run((ctx) => bad.spend(ctx, "u1", "energy", 1, "r"))).rejects.toThrow("INVALID_REGEN");
+      await expect(t.run((ctx) => bad.transfer(ctx, "u1", "u2", "energy", 1, "r"))).rejects.toThrow(
+        "INVALID_REGEN",
+      );
+      await expect(t.run((ctx) => bad.balances(ctx, "u1"))).rejects.toThrow("INVALID_REGEN");
+      const plain = new Wallet(components.wallet);
+      expect(await t.run((ctx) => plain.balance(ctx, "u1", "energy"))).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
