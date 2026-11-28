@@ -8,9 +8,16 @@ override what you may have learned about Convex from training data.
 Convex agent skills for common tasks can be installed by running `npx convex ai-files install`.
 <!-- convex-ai-end -->
 
+`example/convex/_generated/ai/guidelines.md` is generated and git-ignored, so a fresh clone lacks
+it. Create it with `pnpm exec convex ai-files install` (no login or deployment needed), then
+delete the `CLAUDE.md` file and `.claude/` folder it also writes (`check:agents` fails on either)
+and run `git restore AGENTS.md`; if it cannot run, follow the Conventions section below and the
+code in `src/component`.
+
 # @vllnt/convex-wallet
 
-Consumable balances and economy ledger with atomic spend and lazy regen, as a Convex component.
+TypeScript Convex component for virtual currency wallets: coin, credit and energy balances with
+atomic spend, transfers, regen over time and a ledger.
 Follows the vllnt Component Standard (see the `oss-packages` hub
 `AGENTS.md`).
 
@@ -54,8 +61,9 @@ src/
 ## Key design decisions
 
 - **Consumable balances + ledger.** Two tables: `balances` (one row per `(subjectRef, currency)`)
-  and `ledger` (one signed-`delta` row per change). `balance = sum(ledger.delta)` is always
-  derivable; the stored balance is the running total, not recomputed each read.
+  and `ledger` (one signed-`delta` row per earn, spend or transfer leg). The stored balance is the
+  running total, not recomputed each read. `sum(ledger.delta)` equals it only for currencies
+  without regen and only while no rows have been pruned (90-day retention).
 - **Atomic spend, never negative.** `spend` and `transfer` debit inside a single Convex mutation
   transaction. An insufficient balance returns `{ ok: false, code: "INSUFFICIENT" }` — no partial
   debit, no negative balance.
@@ -65,7 +73,7 @@ src/
   non-positive `intervalMs`/`amount`/`cap` (`INVALID_REGEN`), and advances `lastRegenAt` by
   exactly the ticks consumed — the pointer never exceeds `now`.
 - **Ledger `delta` = actual credited amount.** When a credit is clamped by `max`, `delta` records
-  the real increase only. `balance = sum(ledger.delta)` always holds.
+  the real increase only. Regen ticks are not ledgered.
 - **Idempotent spend via `idempotencyKey`.** A replay of a recorded `(subjectRef, currency,
   idempotencyKey)` returns the current balance without a second debit or ledger row — safe for
   host retries.
@@ -84,14 +92,18 @@ src/
 
 | Changed | Update in same commit |
 |---------|-----------------------|
-| Public API (client methods, args, returns, error codes) | `README.md` API Reference, `docs/API.md`, `llms.txt` |
-| Config points / options | `README.md` Usage + API Reference, `docs/API.md` |
-| Schema / tables / indexes | `README.md` Architecture |
-| `convex` peer version | `llms.txt` context line, `README.md` Installation, `docs/API.md` Compatibility |
-| New file / capability | `README.md`, `llms.txt` |
+| Public API (client methods, args, returns, error codes) | `README.md` API + Errors and fixes, `docs/API.md`, `llms.txt`, TSDoc |
+| Config points / options | `README.md` API + Limits and gotchas, `docs/API.md` |
+| Schema / tables / indexes | `llms.txt` summary |
+| `convex` peer version | `llms.txt` summary, `README.md` Compatibility, `docs/API.md` Compatibility, `scripts/test-package.mjs` |
+| New file / capability | `README.md`, `llms.txt`, `docs/API.md` |
 | Version | `CHANGELOG.md` entry |
 
 Run `pnpm generate:llms` after editing `llms.txt` to validate the index.
+README, `llms.txt` and `docs/` follow the shared docs contract in
+`scripts/check-documentation.mjs`, run by `pnpm test:package` after
+`pnpm build`. Every README `ts`/`tsx` example type-checks against the packed
+package; the Testing example also runs under Vitest.
 Grep the old value before committing — zero stale hits required.
 
 ## Generated code

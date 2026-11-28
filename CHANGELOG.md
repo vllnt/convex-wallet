@@ -4,37 +4,112 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.1] - Unreleased
+## [0.2.0] - Unreleased
 
 ### Fixed
 
 - **Breaking:** reject identifiers longer than 256 characters and a `reason` longer than 1024
   characters on `earn`, `spend` and `transfer` (`INVALID_ARGUMENT`), bounding stored row and
   index-key size. Hosts with longer values must shorten or hash them before upgrading.
-- The ledger retention sweep schedules an immediate continuation when a run fills its batch, so a
-  backlog larger than one batch drains in one sweep instead of draining at most one batch per hour.
+- Idempotency keys could stay remembered for up to 90 days instead of 7. The
+  expiry sweep re-read the same oldest 256 rows aged 7 to 90 days every hour
+  (cleared rows stayed in its range) and had no continuation, so with a larger
+  backlog newer keys were not cleared until older rows aged out. The sweep now
+  reads only rows that may still hold a key, marks each one it visits, and
+  schedules an immediate continuation when its batch is full, so every key is
+  cleared by the first sweep after it turns 7 days old. Rows written before this
+  release are covered too (see Changed).
+- `register()` from `@vllnt/convex-wallet/test` accepts a host app's
+  `convexTest(hostSchema, modules)` instance. It was typed against the
+  component's own schema, so any host schema with tables of its own failed with
+  TS2345. Type-only change; runtime behaviour is unchanged.
+- The ledger retention sweep schedules an immediate continuation when a run
+  fills its batch, so a backlog larger than one batch drains in one sweep
+  instead of draining at most one batch per hour.
 - `earn` and the receiver leg of `transfer` could lower a balance: when a
   currency's `max` was below the stored balance (for example after the host
   lowered it), the credit clamped down to `max`, debiting the subject and
   writing a negative `delta`. A credit now never lowers a balance; it is a no-op
   ledger row with `delta` 0.
-- An `idempotencyKey` recorded by a credit and reused on a debit (or the
-  reverse) for the same subject and currency was treated as a replay, silently
-  skipping the second operation. It now throws `IDEMPOTENCY_KEY_REUSED`.
-- Credits that would push a balance or `lifetimeEarned` past 2^53 - 1 (where
-  numbers lose precision) throw `BALANCE_OVERFLOW`; amounts above 2^53 - 1 throw
-  `INVALID_AMOUNT`.
-- A `NaN` or negative `max` (which could store a `NaN` balance) throws
-  `INVALID_MAX`. Empty `subjectRef`, `fromRef`, `toRef`, `currency`, `reason` or
-  `idempotencyKey` throw `INVALID_ARGUMENT`.
+- **Breaking:** an `idempotencyKey` recorded by a credit and reused on a debit
+  (or the reverse) for the same subject and currency was treated as a replay,
+  silently skipping the second operation. It now throws
+  `IDEMPOTENCY_KEY_REUSED`; 0.1.0 returned success.
+- **Breaking:** credits that would push a balance or `lifetimeEarned` past
+  2^53 - 1 (where numbers lose precision) throw `BALANCE_OVERFLOW`; amounts
+  above 2^53 - 1 throw `INVALID_AMOUNT`. 0.1.0 accepted them and stored an
+  imprecise balance.
+- **Breaking:** a `NaN` or negative `max` throws `INVALID_MAX`. 0.1.0 accepted
+  it and could store a `NaN` balance.
+- **Breaking:** empty `subjectRef`, `fromRef`, `toRef`, `currency`, `reason` or
+  `idempotencyKey` on `earn`, `grant`, `spend` and `transfer` throw
+  `INVALID_ARGUMENT`. 0.1.0 accepted them, so callers passing an empty string
+  now get an error instead of success.
 - The `/test` entry type-checks for consumers using `moduleResolution`
   `nodenext` (explicit `.js` relative imports, `vite/client` types).
 
+### Added
+
+- The npm package now ships its docs for coding agents: `docs/*.md`, `llms.txt`
+  and `CHANGELOG.md` alongside `README.md`, so
+  `node_modules/@vllnt/convex-wallet/` holds docs that match the installed
+  version. `llms.txt` links to them with relative paths. A test fails CI if a
+  required file is missing from the tarball or a contributor-only file is added.
+- `docs/API.md` lists every entry point (`./react`, `./test`, `./convex.config`,
+  `./_generated/component`) and the exported types.
+
 ### Changed
 
+- Schema (additive, no migration): `ledger` rows gain an optional `noKey` field
+  and a `by_no_key_created` index used by the idempotency-key sweep. New rows
+  written without a key get `noKey: true`; rows written before this release have
+  no `noKey`, so the sweep visits each of them at most once and marks it,
+  clearing any key it still holds. Existing deployments keep working without a
+  backfill. On upgrade, the first sweep clears keys aged 7 to 90 days that were
+  still being honoured, and the first deploy builds the new index, which takes
+  longer on a large ledger.
+- **Breaking:** `engines.node` is `>=20` (was `>=18`). The lowest supported
+  `convex` peer (1.45) already requires Node 20, so Node 18 was never supported.
+- Removed `llms-full.txt` from the repository; `llms.txt` is the single index.
+  It was never part of the npm package.
+- `typecheck:ci` (run by CI and publish) also type-checks the component, the
+  `/test` entry, the example host app and every test file. The example app's
+  relative imports now carry explicit `.js` extensions.
+- The package-contents checker also rejects packed `.spec.mts` and `.spec.cts`
+  files, and its own test suite (`scripts/test-check-package-contents.sh`) now
+  runs in CI and in the publish quality gate.
 - Test files are no longer included in the published package.
+- `homepage` points to https://oss.vllnt.com/packages/convex-wallet; more
+  `keywords`.
+- Docs for coding agents: the README follows the shared @vllnt section layout
+  (when to use, quick start, API table, common tasks, errors and fixes, limits
+  and gotchas, compatibility, testing, security, links); `docs/API.md` has one
+  heading per public export; `llms.txt` adds when to use, a link to the errors
+  table and the ecosystem links; every public export has a TSDoc summary. The
+  `package.json` description and keywords describe the package in search terms.
+  `pnpm test:package` (run in CI) packs the package, checks the docs contract in
+  `scripts/check-documentation.mjs`, and type-checks and runs every README
+  example against the installed tarball. Comments only in `src/`; runtime
+  behaviour is unchanged.
+- Canary releases publish on every push to `main` that touches the package or
+  its shipped docs, without a repository-variable gate. They still use the
+  `canary` dist-tag only.
 - Tooling: pnpm 10 with a release-age gate, tag-only stable releases with npm
   provenance, pinned CI actions, patched transitive dependencies.
+- Release safety: the publish workflow runs `pnpm test:package` before every
+  canary and stable publish. The 7-day release-age gate (`@vllnt/*` exempt)
+  moved from the `package.json` `pnpm` field, which pnpm 10 ignores, to
+  `pnpm-workspace.yaml`; Renovate also waits 7 days. The package-contents test
+  suite also covers packed `.test.mts` and `.test.cts` files.
+- `pnpm test:package` installs its consumer project under the same 7-day
+  release-age gate (`@vllnt/*` exempt) as the repository, and Renovate exempts
+  `@vllnt/*` from its 7-day wait, matching pnpm.
+- The component is now built and tested against `convex` 1.51 and `convex-test`
+  0.0.73 (was 1.50 and 0.0.71). The `convex` peer range stays `^1.45.0`, and the
+  published JavaScript and type declarations are unchanged.
+- Development tooling: eslint 10, vitest 5.1.1, jsdom 31, pnpm 10.34.9 and
+  `@vllnt/typescript` 3 (with its new strict flags except
+  `exactOptionalPropertyTypes`, which stays off for now).
 
 ## [0.1.0] - 2026-09-01
 
