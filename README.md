@@ -3,6 +3,8 @@
 TypeScript Convex component for virtual currency wallets: coin, credit and
 energy balances with atomic spend, transfers, regen over time and a ledger.
 
+![Wallet & Ledger — @vllnt/convex-wallet](https://raw.githubusercontent.com/vllnt/convex-wallet/main/.github/assets/thumbnail.png)
+
 ## For coding agents
 
 Docs for the installed version are in `node_modules/@vllnt/convex-wallet/`:
