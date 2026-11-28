@@ -73,7 +73,12 @@ export interface WalletComponent {
     balances: FunctionReference<
       "query",
       "internal",
-      { subjectRef: string; regen?: Record<string, RegenConfig> },
+      {
+        subjectRef: string;
+        regen?:
+          | { currency: string; regen: RegenConfig }[]
+          | Record<string, RegenConfig>;
+      },
       BalanceEntry[]
     >;
     history: FunctionReference<
@@ -133,15 +138,19 @@ export class Wallet {
     return this.currencies[currency]?.max;
   }
 
-  /** The per-currency regen map for the multi-currency {@link balances} read. */
-  private regenMap(): Record<string, RegenConfig> | undefined {
-    const out: Record<string, RegenConfig> = {};
+  /**
+   * The per-currency regen rules for the multi-currency {@link balances} read,
+   * as a list: a currency is an opaque string and need not be a valid Convex
+   * object field name (non-ASCII, leading `$`), so it is never used as a key.
+   */
+  private regenList(): { currency: string; regen: RegenConfig }[] | undefined {
+    const out: { currency: string; regen: RegenConfig }[] = [];
     for (const [currency, config] of Object.entries(this.currencies)) {
       if (config.regen !== undefined) {
-        out[currency] = config.regen;
+        out.push({ currency, regen: config.regen });
       }
     }
-    return Object.keys(out).length === 0 ? undefined : out;
+    return out.length === 0 ? undefined : out;
   }
 
   /**
@@ -268,7 +277,7 @@ export class Wallet {
   balances(ctx: RunQueryCtx, subjectRef: string): Promise<BalanceEntry[]> {
     return ctx.runQuery(this.component.queries.balances, {
       subjectRef,
-      regen: this.regenMap(),
+      regen: this.regenList(),
     });
   }
 

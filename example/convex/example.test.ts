@@ -580,6 +580,28 @@ describe("wallet — balance / balances", () => {
     const all = await t.query(api.example.balancesPlain, { subjectRef: "pp" });
     expect(all).toEqual([{ currency: "coins", amount: 4 }]);
   });
+
+  test("balances works with regen currencies named é… or $…, and applies their regen", async () => {
+    vi.useFakeTimers();
+    try {
+      setClock(0);
+      const t = setup();
+      expect(await t.query(api.example.balancesNamed, { subjectRef: "nn" })).toEqual([]);
+      await t.mutation(api.example.earnNamed, { subjectRef: "nn", currency: "énergie", amount: 1 });
+      await t.mutation(api.example.earnNamed, { subjectRef: "nn", currency: "$gems", amount: 1 });
+      setClock(2500);
+      const all = await t.query(api.example.balancesNamed, { subjectRef: "nn" });
+      expect(all).toEqual(
+        expect.arrayContaining([
+          { currency: "énergie", amount: 3 },
+          { currency: "$gems", amount: 5 },
+        ]),
+      );
+      expect(all).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("wallet — history", () => {

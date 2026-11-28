@@ -430,3 +430,65 @@ describe("wallet component - ledger reconciles with balances", () => {
     }
   });
 });
+
+describe("wallet component - balances regen rules", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setClock(0);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const rule = { amount: 1, intervalMs: 1000, cap: 9 };
+
+  async function seed(t: ReturnType<typeof setup>, currency: string) {
+    await t.mutation(api.mutations.earn, {
+      subjectRef: "u",
+      currency,
+      amount: 1,
+      reason: "seed",
+    });
+  }
+
+  test("a { currency, regen } list applies to any currency string", async () => {
+    const t = setup();
+    for (const currency of ["énergie", "$gems", "coins"]) {
+      await seed(t, currency);
+    }
+    setClock(2500);
+    const all = await t.query(api.queries.balances, {
+      subjectRef: "u",
+      regen: [
+        { currency: "énergie", regen: rule },
+        { currency: "$gems", regen: rule },
+      ],
+    });
+    expect(all).toEqual(
+      expect.arrayContaining([
+        { currency: "énergie", amount: 3 },
+        { currency: "$gems", amount: 3 },
+        { currency: "coins", amount: 1 },
+      ]),
+    );
+    expect(all).toHaveLength(3);
+  });
+
+  test("the record form from direct callers is still accepted", async () => {
+    const t = setup();
+    await seed(t, "energy");
+    await seed(t, "coins");
+    setClock(2500);
+    const all = await t.query(api.queries.balances, {
+      subjectRef: "u",
+      regen: { energy: rule },
+    });
+    expect(all).toEqual(
+      expect.arrayContaining([
+        { currency: "energy", amount: 3 },
+        { currency: "coins", amount: 1 },
+      ]),
+    );
+  });
+});

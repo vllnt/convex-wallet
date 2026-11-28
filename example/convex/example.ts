@@ -23,6 +23,18 @@ const wallet = new Wallet(components.wallet, {
 /** A second client with no per-currency config — exercises `regenFor`'s miss branch. */
 const plainWallet = new Wallet(components.wallet);
 
+/**
+ * Regen currencies whose names are not valid Convex object field names
+ * (non-ASCII, leading `$`). Currency strings are opaque, so `balances` must
+ * still work for them.
+ */
+const namedWallet = new Wallet(components.wallet, {
+  currencies: {
+    "énergie": { regen: { amount: 1, intervalMs: 1000, cap: 3 } },
+    $gems: { regen: { amount: 2, intervalMs: 1000, cap: 9 } },
+  },
+});
+
 const spend = v.object({
   ok: v.boolean(),
   balance: v.number(),
@@ -157,4 +169,17 @@ export const balancesPlain = query({
   args: { subjectRef: v.string() },
   returns: v.array(v.object({ currency: v.string(), amount: v.number() })),
   handler: (ctx, a) => plainWallet.balances(ctx, a.subjectRef),
+});
+
+export const earnNamed = mutation({
+  args: { subjectRef: v.string(), currency: v.string(), amount: v.number() },
+  returns: v.object({ balance: v.number() }),
+  handler: (ctx, a) => namedWallet.earn(ctx, a.subjectRef, a.currency, a.amount, "seed"),
+});
+
+/** Multi-currency overview via a client whose regen currency names are not field names. */
+export const balancesNamed = query({
+  args: { subjectRef: v.string() },
+  returns: v.array(v.object({ currency: v.string(), amount: v.number() })),
+  handler: (ctx, a) => namedWallet.balances(ctx, a.subjectRef),
 });
