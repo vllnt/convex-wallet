@@ -70,8 +70,12 @@ src/
 - **Server-sourced time for regen.** Every handler reads `Date.now()` itself; the host never
   passes `now`. A forged or replayed clock cannot drive extra regen.
 - **`applyRegen` is a pure helper.** It floors at the stored balance (never reduces funds), rejects
-  non-positive `intervalMs`/`amount`/`cap` (`INVALID_REGEN`), and advances `lastRegenAt` by
-  exactly the ticks consumed — the pointer never exceeds `now`.
+  non-positive `intervalMs`/`amount`/`cap` (`INVALID_REGEN`), treats a `cap` above 2^53 - 1 as
+  2^53 - 1, and advances `lastRegenAt` by exactly the ticks consumed — the pointer never exceeds
+  `now`. A debit from a full balance (`regenClockAfterDebit`) restarts the clock at `now`, so
+  regen idles while full instead of keeping an old tick phase.
+- **Lifetime counters never fail a call.** `lifetimeEarned` / `lifetimeSpent` are bookkeeping
+  only (no query returns them) and saturate at 2^53 - 1.
 - **Ledger `delta` = actual credited amount.** When a credit is clamped by `max`, `delta` records
   the real increase only. Regen ticks are not ledgered.
 - **Idempotent spend via `idempotencyKey`.** A replay of a recorded `(subjectRef, currency,

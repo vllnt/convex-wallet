@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A `regen.cap` above 2^53 - 1 no longer pushes a balance past it (where a
+  spend stopped lowering the balance and every credit threw
+  `BALANCE_OVERFLOW`); such a cap now acts as 2^53 - 1.
+- A credit no longer throws `BALANCE_OVERFLOW` because the hidden
+  `lifetimeEarned` counter would pass 2^53 - 1 while the balance itself is
+  small. The lifetime counters now stop at 2^53 - 1.
+- Energy spent from a full regen balance now takes one whole `intervalMs` to
+  come back, instead of returning at the next tick of an old phase (as soon as
+  1 ms later).
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

@@ -76,8 +76,8 @@ export const INVALID_ARGUMENT = "INVALID_ARGUMENT";
 export const INVALID_MAX = "INVALID_MAX";
 
 /**
- * Thrown when a credit would push a balance (or lifetime counter) past
- * `Number.MAX_SAFE_INTEGER` (2^53 - 1), where doubles stop being exact.
+ * Thrown when a credit would push a balance past `Number.MAX_SAFE_INTEGER`
+ * (2^53 - 1), where doubles stop being exact.
  */
 export const BALANCE_OVERFLOW = "BALANCE_OVERFLOW";
 
@@ -144,6 +144,8 @@ export function assertPositiveAmount(amount: number): void {
  *   never below `stored`), and advance `lastRegenAt` by exactly the ticks
  *   consumed so partial-interval progress is preserved. Because
  *   `lastRegenAt + ticks * intervalMs <= now`, the pointer never passes `now`.
+ * - A `cap` above `Number.MAX_SAFE_INTEGER` acts as `Number.MAX_SAFE_INTEGER`,
+ *   so regen never carries a balance past 2^53 - 1.
  *
  * @param stored - the persisted balance.
  * @param lastRegenAt - epoch ms the balance was last reconciled.
@@ -174,7 +176,33 @@ export function applyRegen(
   return ticks === 0
     ? { amount: stored, lastRegenAt }
     : {
-        amount: Math.max(stored, Math.min(regen.cap, stored + ticks * regen.amount)),
+        amount: Math.max(stored, Math.min(regenCap(regen), stored + ticks * regen.amount)),
         lastRegenAt: lastRegenAt + ticks * regen.intervalMs,
       };
+}
+
+/** The balance regen fills up to: `regen.cap`, but never above 2^53 - 1. */
+function regenCap(regen: RegenConfig): number {
+  return Math.min(regen.cap, Number.MAX_SAFE_INTEGER);
+}
+
+/**
+ * The regen clock to store with a debit. While a balance is full (at or above
+ * its regen cap) no regen accrues, so a debit from full starts the clock at
+ * `now`: the first unit comes back a whole `intervalMs` after the debit, not at
+ * the next tick of an old phase. A debit from below cap keeps the projected
+ * clock, so partial-interval progress is preserved.
+ *
+ * @param projected - the regen-projected balance before the debit.
+ * @param now - current epoch ms (read server-side via `Date.now()`).
+ * @param regen - optional regen rule; when absent the clock is unchanged.
+ */
+export function regenClockAfterDebit(
+  projected: { amount: number; lastRegenAt: number },
+  now: number,
+  regen?: RegenConfig,
+): number {
+  return regen !== undefined && projected.amount >= regenCap(regen)
+    ? now
+    : projected.lastRegenAt;
 }
