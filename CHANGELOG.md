@@ -17,6 +17,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Energy spent from a full regen balance now takes one whole `intervalMs` to
   come back, instead of returning at the next tick of an old phase (as soon as
   1 ms later).
+- Privacy check: same result on macOS as on Linux (unsupported pattern forms are
+  refused instead of silently missing); scripts run on macOS bash 3.2; CI fails
+  red on an invalid private-pattern secret line.
 
 ## [0.2.0] - 2026-11-28
 
