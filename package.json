@@ -1,6 +1,6 @@
 {
   "name": "@vllnt/convex-wallet",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "TypeScript Convex component for virtual currency wallets: coin, credit and energy balances with atomic spend, transfers, regen over time and a ledger.",
   "license": "MIT",
   "type": "module",
