@@ -355,7 +355,7 @@ Invalid input throws. Most codes are a `ConvexError` whose `data` is
 | `INVALID_MAX`            | `ConvexError` | `max must be a number >= 0`                                     | A currency's `max` is `NaN` or negative (checked by `earn`, `grant`, `transfer`)                                           | Fix `currencies[currency].max` in `WalletOptions`                               |
 | `INVALID_REGEN`          | `Error`       | `INVALID_REGEN`                                                 | A `regen` rule has an `amount`, `intervalMs` or `cap` that is not finite or not above 0, applied to an existing balance    | Fix `currencies[currency].regen`; all three fields must be finite and above 0   |
 | `INVALID_LIMIT`          | `ConvexError` | `limit must be an integer between 1 and 1000`                   | `history` got a `limit` (or `defaultHistoryLimit`) that is not an integer from 1 through 1000                              | Pass an integer from 1 through 1000                                             |
-| `BALANCE_OVERFLOW`       | `ConvexError` | `balance would exceed Number.MAX_SAFE_INTEGER`                  | A credit would push the balance or its lifetime-earned counter past 2^53 - 1                                               | Credit less; choose a larger unit                                               |
+| `BALANCE_OVERFLOW`       | `ConvexError` | `balance would exceed Number.MAX_SAFE_INTEGER`                  | A credit would push the balance past 2^53 - 1                                                                              | Credit less; choose a larger unit                                               |
 | `IDEMPOTENCY_KEY_REUSED` | `ConvexError` | `idempotencyKey was already used by a credit` (or `by a debit`) | A key recorded by `earn`/`grant` was reused on `spend` for the same subject and currency, or the reverse                   | Use a distinct key per operation, for example prefix it with the operation name |
 
 Arguments of the wrong type (for example a string `amount`) are rejected by
@@ -392,6 +392,12 @@ Convex argument validation before the component runs.
   changes.
 - Regen ticks are not ledgered, so `sum(delta)` equals the balance only for
   currencies without regen, and only while rows are retained.
+- Regen does not run while a balance is full (at or above `regen.cap`). A
+  `spend` or `transfer` from a full balance starts the regen clock at that
+  moment, so the first unit comes back one whole `intervalMs` later. A debit
+  from below the cap keeps the time already counted toward the next unit.
+- A `regen.cap` above 2^53 - 1 acts as 2^53 - 1, so regen never pushes a
+  balance past the safe-integer limit.
 - Currency rules live in the client, not in the component. Two `Wallet` clients
   with different `currencies` on one mount compute different balances: create
   one client and import it.

@@ -11,6 +11,7 @@ import {
   fail,
   IDEMPOTENCY_KEY_REUSED,
   INVALID_ARGUMENT,
+  regenClockAfterDebit,
 } from "../shared.js";
 import { maxArg, regenArg, spendResult } from "./validators.js";
 
@@ -55,6 +56,15 @@ function clampToMax(
   const clamped = max === undefined ? after : Math.max(before, Math.min(after, max));
   assertSafeBalance(clamped);
   return clamped;
+}
+
+/**
+ * Add to a lifetime counter (`lifetimeEarned`, `lifetimeSpent`), stopping at
+ * 2^53 - 1. The counters are bookkeeping only: no query returns them, so they
+ * must never fail a credit or debit that keeps the balance itself in range.
+ */
+function addToCounter(counter: number, delta: number): number {
+  return Math.min(counter + delta, Number.MAX_SAFE_INTEGER);
 }
 
 const MAX_REF_LENGTH = 256;
@@ -161,11 +171,10 @@ export const earn = mutation({
       const r = applyRegen(row.amount, row.lastRegenAt, now, args.regen);
       balance = clampToMax(r.amount, args.amount, args.max);
       delta = balance - r.amount;
-      assertSafeBalance(row.lifetimeEarned + delta);
       await ctx.db.patch("balances", row._id, {
         amount: balance,
         lastRegenAt: r.lastRegenAt,
-        lifetimeEarned: row.lifetimeEarned + delta,
+        lifetimeEarned: addToCounter(row.lifetimeEarned, delta),
       });
     }
 
@@ -241,8 +250,8 @@ export const spend = mutation({
     const balance = r.amount - args.amount;
     await ctx.db.patch("balances", row._id, {
       amount: balance,
-      lastRegenAt: r.lastRegenAt,
-      lifetimeSpent: row.lifetimeSpent + args.amount,
+      lastRegenAt: regenClockAfterDebit(r, now, args.regen),
+      lifetimeSpent: addToCounter(row.lifetimeSpent, args.amount),
     });
     await ctx.db.insert("ledger", {
       subjectRef: args.subjectRef,
@@ -314,8 +323,8 @@ export const transfer = mutation({
     const fromBalance = fromR.amount - args.amount;
     await ctx.db.patch("balances", fromRow._id, {
       amount: fromBalance,
-      lastRegenAt: fromR.lastRegenAt,
-      lifetimeSpent: fromRow.lifetimeSpent + args.amount,
+      lastRegenAt: regenClockAfterDebit(fromR, now, args.regen),
+      lifetimeSpent: addToCounter(fromRow.lifetimeSpent, args.amount),
     });
     await ctx.db.insert("ledger", {
       subjectRef: args.fromRef,
@@ -348,11 +357,10 @@ export const transfer = mutation({
       const toR = applyRegen(toRow.amount, toRow.lastRegenAt, now, args.regen);
       const credited = clampToMax(toR.amount, args.amount, args.max);
       receiverDelta = credited - toR.amount;
-      assertSafeBalance(toRow.lifetimeEarned + receiverDelta);
       await ctx.db.patch("balances", toRow._id, {
         amount: credited,
         lastRegenAt: toR.lastRegenAt,
-        lifetimeEarned: toRow.lifetimeEarned + receiverDelta,
+        lifetimeEarned: addToCounter(toRow.lifetimeEarned, receiverDelta),
       });
     }
     await ctx.db.insert("ledger", {

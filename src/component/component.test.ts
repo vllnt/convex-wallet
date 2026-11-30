@@ -315,14 +315,27 @@ describe("wallet component - money safety", () => {
     ).toBe(1);
   });
 
-  test("lifetimeEarned overflow is rejected", async () => {
+  test("past turnover above 2^53 - 1 never blocks a credit; lifetime counters saturate", async () => {
     const t = setup();
-    await t.mutation(api.mutations.earn, { ...base, amount: Number.MAX_SAFE_INTEGER - 1 });
-    await t.mutation(api.mutations.spend, { ...base, amount: Number.MAX_SAFE_INTEGER - 1 });
-    await expectCode(
-      t.mutation(api.mutations.earn, { ...base, amount: 2 }),
-      "BALANCE_OVERFLOW",
-    );
+    const big = Number.MAX_SAFE_INTEGER - 10;
+    await t.mutation(api.mutations.earn, { ...base, amount: big });
+    await t.mutation(api.mutations.spend, { ...base, amount: big });
+    expect(await t.query(api.queries.balance, { subjectRef: "u", currency: "coins" })).toBe(0);
+    expect(await t.mutation(api.mutations.earn, { ...base, amount: 100 })).toEqual({ balance: 100 });
+    await t.mutation(api.mutations.earn, { subjectRef: "v", currency: "coins", amount: big, reason: "r" });
+    await t.mutation(api.mutations.spend, { subjectRef: "v", currency: "coins", amount: big, reason: "r" });
+    const sent = await t.mutation(api.mutations.transfer, {
+      fromRef: "u",
+      toRef: "v",
+      currency: "coins",
+      amount: 100,
+      reason: "r",
+    });
+    expect(sent).toEqual({ ok: true, balance: 0 });
+    const rows = await t.run((ctx) => ctx.db.query("balances").collect());
+    for (const row of rows) {
+      expect(row.lifetimeEarned).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER);
+    }
   });
 
   test("rejects empty identifiers and reasons", async () => {
@@ -509,5 +522,79 @@ describe("wallet component - balances regen rules", () => {
         ]),
       );
     }
+  });
+});
+
+describe("wallet component - regen stays within bounds and timing", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setClock(1_000_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("regen with a cap above 2^53 - 1 never stores a balance past it", async () => {
+    const t = setup();
+    const regen = { amount: 2 ** 60, intervalMs: 1000, cap: 2 ** 60 };
+    const ref = { subjectRef: "u", currency: "energy", reason: "r", regen };
+    await t.mutation(api.mutations.earn, { ...ref, amount: 1 });
+    setClock(1_001_000);
+    const spent = await t.mutation(api.mutations.spend, { ...ref, amount: 1 });
+    expect(spent).toEqual({ ok: true, balance: Number.MAX_SAFE_INTEGER - 1 });
+    expect(
+      await t.query(api.queries.balance, { subjectRef: "u", currency: "energy", regen }),
+    ).toBe(Number.MAX_SAFE_INTEGER - 1);
+  });
+
+  test("energy spent from full takes a full interval to come back", async () => {
+    const t = setup();
+    const regen = { amount: 1, intervalMs: 60_000, cap: 5 };
+    const ref = { subjectRef: "u", currency: "energy", reason: "r", regen };
+    const balance = () =>
+      t.query(api.queries.balance, { subjectRef: "u", currency: "energy", regen });
+    await t.mutation(api.mutations.earn, { ...ref, amount: 5 }); // full
+    setClock(1_059_000);
+    expect(await t.mutation(api.mutations.spend, { ...ref, amount: 1 })).toEqual({
+      ok: true,
+      balance: 4,
+    });
+    setClock(1_060_000);
+    expect(await balance()).toBe(4);
+    setClock(1_119_000);
+    expect(await balance()).toBe(5);
+  });
+
+  test("a transfer sender spending from full also waits a full interval", async () => {
+    const t = setup();
+    const regen = { amount: 1, intervalMs: 60_000, cap: 5 };
+    await t.mutation(api.mutations.earn, { subjectRef: "u", currency: "energy", amount: 5, reason: "r", regen });
+    setClock(1_059_000);
+    await t.mutation(api.mutations.transfer, {
+      fromRef: "u",
+      toRef: "v",
+      currency: "energy",
+      amount: 1,
+      reason: "r",
+      regen,
+    });
+    setClock(1_060_000);
+    expect(
+      await t.query(api.queries.balance, { subjectRef: "u", currency: "energy", regen }),
+    ).toBe(4);
+  });
+
+  test("a spend from below cap keeps the partial interval already elapsed", async () => {
+    const t = setup();
+    const regen = { amount: 1, intervalMs: 60_000, cap: 5 };
+    const ref = { subjectRef: "u", currency: "energy", reason: "r", regen };
+    await t.mutation(api.mutations.earn, { ...ref, amount: 3 });
+    setClock(1_059_000);
+    await t.mutation(api.mutations.spend, { ...ref, amount: 1 });
+    setClock(1_060_000);
+    expect(
+      await t.query(api.queries.balance, { subjectRef: "u", currency: "energy", regen }),
+    ).toBe(3);
   });
 });

@@ -68,7 +68,7 @@ same key for another subject or currency is independent. A key already used by
 Throws `INVALID_AMOUNT` (not a finite number in `(0, 2^53 - 1]`),
 `INVALID_ARGUMENT` (empty `subjectRef`, `currency`, `reason` or
 `idempotencyKey`; `subjectRef`, `currency` or `idempotencyKey` longer than 256,
-or `reason` longer than 1024, in UTF-16 code units), `INVALID_MAX`, `BALANCE_OVERFLOW` (balance or lifetime earned
+or `reason` longer than 1024, in UTF-16 code units), `INVALID_MAX`, `BALANCE_OVERFLOW` (balance
 past 2^53 - 1), `IDEMPOTENCY_KEY_REUSED` or `INVALID_REGEN`.
 
 ```ts
@@ -221,8 +221,11 @@ interface RegenConfig {
 
 Every whole `intervalMs` since the balance last regenerated (or was created)
 adds `amount`, up to `cap`. Regen never lowers a balance that is already above
-`cap`, and partial intervals carry over. An invalid rule throws `INVALID_REGEN`
-when regen applies to an existing balance row.
+`cap`, and partial intervals carry over. While the balance is full (at or above
+`cap`) no time is counted: a `spend` or `transfer` from a full balance starts
+the clock at that moment, so the first unit returns one whole `intervalMs`
+later. A `cap` above 2^53 - 1 acts as 2^53 - 1. An invalid rule throws
+`INVALID_REGEN` when regen applies to an existing balance row.
 
 ### `SpendResult`
 
@@ -342,7 +345,7 @@ type a parameter that receives the component.
 | `INVALID_ARGUMENT`       | thrown `ConvexError`, `data.code`         | on `earn` / `grant` / `spend` / `transfer`: an identifier, `reason` or `idempotencyKey` is `""` (`<name> must not be empty`), or an identifier or key is longer than 256 or `reason` longer than 1024 UTF-16 code units (`<name> must be at most N characters`) |
 | `INVALID_MAX`            | thrown `ConvexError`, `data.code`         | a currency `max` is `NaN` or negative                                                          |
 | `INVALID_LIMIT`          | thrown `ConvexError`, `data.code`         | `history` limit is not an integer from 1 through 1000                                          |
-| `BALANCE_OVERFLOW`       | thrown `ConvexError`, `data.code`         | a credit would push a balance or lifetime earned past 2^53 - 1                                 |
+| `BALANCE_OVERFLOW`       | thrown `ConvexError`, `data.code`         | a credit would push a balance past 2^53 - 1                                                    |
 | `IDEMPOTENCY_KEY_REUSED` | thrown `ConvexError`, `data.code`         | a key recorded by a credit is reused on a debit, or the reverse                                |
 
 ## Maintenance
