@@ -20,10 +20,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   spend stopped lowering the balance and every credit threw
   `BALANCE_OVERFLOW`); such a cap now acts as 2^53 - 1. Upgrade note: a
   balance that 0.2.0 already stored above 2^53 - 1 stays there, because no
-  migration runs and regen never lowers a balance. Credits on it keep throwing
-  `BALANCE_OVERFLOW` until spends bring it back to 2^53 - 1 or below (a spend
-  smaller than the number's rounding step does not lower it). This can only
-  happen when `regen.amount` times the ticks passed 2^53 - 1.
+  migration runs and regen never lowers a balance. Every credit on it throws
+  `BALANCE_OVERFLOW` until spends bring it back to 2^53 - 1 or below. Above
+  2^53 - 1 the result of a spend is rounded to a number the balance can hold
+  (a multiple of 2 just above 2^53), so a spend of less than half that step
+  does not lower it. This can only happen when a `regen.cap` above 2^53 - 1
+  let the balance plus `regen.amount` times the ticks pass 2^53 - 1.
 - A credit no longer throws `BALANCE_OVERFLOW` because the hidden
   `lifetimeEarned` counter would pass 2^53 - 1 while the balance itself is
   small. The lifetime counters now stop at 2^53 - 1.
