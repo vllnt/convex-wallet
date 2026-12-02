@@ -11,6 +11,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Internal: the privacy check gives the same result on macOS as on Linux
   (unsupported pattern forms are refused instead of silently missing); scripts
   run on macOS bash 3.2; CI fails red on an invalid private-pattern secret line.
+- Internal: the dev-only minimatch override moves to 11.0.9 (fixes
+  GHSA-cf2h-pxjq-68xw in dev tooling; the published package is unchanged).
 
 ### Fixed
 
