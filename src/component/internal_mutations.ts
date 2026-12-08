@@ -1,9 +1,40 @@
 import { v } from "convex/values";
+
 import { internal } from "./_generated/api.js";
-import { internalMutation } from "./_generated/server.js";
+import { internalMutation, type MutationCtx } from "./_generated/server.js";
 
 /** Hard cap on rows touched per sweep invocation — keeps each run bounded. */
 const PRUNE_BATCH = 256;
+
+/**
+ * Clear `idempotencyKey` on up to `limit` rows created in `[deleteBefore,
+ * expireBefore)` that may still hold one, marking each `noKey: true`. Returns
+ * the number of keys cleared and of rows visited.
+ */
+async function expireKeys(
+  ctx: MutationCtx,
+  range: { deleteBefore: number; expireBefore: number; limit: number },
+): Promise<{ expired: number; visited: number }> {
+  const stale = await ctx.db
+    .query("ledger")
+    .withIndex("by_no_key_created", (q) =>
+      q
+        // eslint-disable-next-line unicorn/no-useless-undefined -- Convex index ranges need the value: undefined matches rows without noKey
+        .eq("noKey", undefined)
+        .gte("createdAt", range.deleteBefore)
+        .lt("createdAt", range.expireBefore),
+    )
+    .order("asc")
+    .take(range.limit);
+  for (const row of stale) {
+    await ctx.db.patch("ledger", row._id, {
+      idempotencyKey: undefined,
+      noKey: true,
+    });
+  }
+  const expired = stale.filter((row) => row.idempotencyKey !== undefined);
+  return { expired: expired.length, visited: stale.length };
+}
 
 /**
  * Idempotent retention + idempotency sweep, driven by the component's own cron
@@ -24,10 +55,9 @@ const PRUNE_BATCH = 256;
  */
 export const pruneLedger = internalMutation({
   args: {
-    retentionMs: v.number(),
     idempotencyTtlMs: v.number(),
+    retentionMs: v.number(),
   },
-  returns: v.object({ deleted: v.number(), expired: v.number() }),
   handler: async (ctx, args) => {
     const now = Date.now();
     const deleteBefore = now - args.retentionMs;
@@ -42,32 +72,24 @@ export const pruneLedger = internalMutation({
       await ctx.db.delete("ledger", row._id);
     }
 
-    let expired = 0;
-    let visited = 0;
-    if (oldest.length < PRUNE_BATCH) {
-      const stale = await ctx.db
-        .query("ledger")
-        .withIndex("by_no_key_created", (q) =>
-          q
-            .eq("noKey", undefined)
-            .gte("createdAt", deleteBefore)
-            .lt("createdAt", expireBefore),
-        )
-        .order("asc")
-        .take(PRUNE_BATCH - oldest.length);
-      for (const row of stale) {
-        if (row.idempotencyKey !== undefined) {
-          expired += 1;
-        }
-        await ctx.db.patch("ledger", row._id, { idempotencyKey: undefined, noKey: true });
-      }
-      visited = stale.length;
-    }
+    const { expired, visited } =
+      oldest.length < PRUNE_BATCH
+        ? await expireKeys(ctx, {
+            deleteBefore,
+            expireBefore,
+            limit: PRUNE_BATCH - oldest.length,
+          })
+        : { expired: 0, visited: 0 };
 
     if (oldest.length + visited === PRUNE_BATCH) {
-      await ctx.scheduler.runAfter(0, internal.internal_mutations.pruneLedger, args);
+      await ctx.scheduler.runAfter(
+        0,
+        internal.internal_mutations.pruneLedger,
+        args,
+      );
     }
 
     return { deleted: oldest.length, expired };
   },
+  returns: v.object({ deleted: v.number(), expired: v.number() }),
 });

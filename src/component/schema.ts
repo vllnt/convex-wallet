@@ -3,34 +3,34 @@ import { v } from "convex/values";
 
 /**
  * Sandboxed tables — the wallet's own concern. `subjectRef` is an opaque
- * host-owned reference (never assume it is a user id or its shape); `currency`
+ * host-owned reference (never assume a user id or any shape); `currency`
  * is an opaque host-chosen string (coins, energy, gems, credits).
  */
 export default defineSchema({
   balances: defineTable({
-    subjectRef: v.string(),
-    currency: v.string(),
     amount: v.number(),
+    currency: v.string(),
     lastRegenAt: v.number(),
     lifetimeEarned: v.number(),
     lifetimeSpent: v.number(),
+    subjectRef: v.string(),
   }).index("by_subject_currency", ["subjectRef", "currency"]),
   ledger: defineTable({
-    subjectRef: v.string(),
+    createdAt: v.number(),
     currency: v.string(),
     delta: v.number(),
-    reason: v.string(),
     idempotencyKey: v.optional(v.string()),
-    createdAt: v.number(),
     // `true` once the row holds no idempotency key: written without one, or
     // cleared by the sweep. Absent while it may hold one, including every row
     // written before 0.2.0, so the sweep visits each such row at most once.
     noKey: v.optional(v.literal(true)),
+    reason: v.string(),
+    subjectRef: v.string(),
   })
     .index("by_subject_currency", ["subjectRef", "currency", "createdAt"])
     // Idempotency is scoped per (subject, currency): the same key reused across
     // different subjects/currencies is independent, so a legitimate grant is
-    // never silently dropped by a key collision.
+    // never dropped by a key collision.
     .index("by_idem", ["subjectRef", "currency", "idempotencyKey"])
     // Drives the retention prune cron (oldest-first by createdAt).
     .index("by_created", ["createdAt"])

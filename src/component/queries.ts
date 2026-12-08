@@ -1,7 +1,14 @@
 import { ConvexError, v } from "convex/values";
-import { query } from "./_generated/server.js";
+
 import { applyRegen, type RegenConfig } from "../shared.js";
-import { balanceEntry, ledgerDoc, regenArg, regenMapArg } from "./validators.js";
+
+import { query } from "./_generated/server.js";
+import {
+  balanceEntry,
+  ledgerDocument,
+  regenArgument,
+  regenMapArgument,
+} from "./validators.js";
 
 const MAX_HISTORY_LIMIT = 1000;
 
@@ -26,11 +33,10 @@ function validateHistoryLimit(limit: number): void {
  */
 export const balance = query({
   args: {
-    subjectRef: v.string(),
     currency: v.string(),
-    regen: regenArg,
+    regen: regenArgument,
+    subjectRef: v.string(),
   },
-  returns: v.number(),
   handler: async (ctx, args) => {
     const now = Date.now();
     const row = await ctx.db
@@ -42,43 +48,47 @@ export const balance = query({
     if (row === null) {
       return 0;
     }
-    return applyRegen(row.amount, row.lastRegenAt, now, args.regen).amount;
+    return applyRegen(row, now, args.regen).amount;
   },
+  returns: v.number(),
 });
 
 /**
  * Multi-currency overview for `subjectRef`, regen-aware. The client passes its
  * per-currency `regen` rules (a `{ currency, regen }` list, or a record) so each
- * row is projected exactly as {@link balance} would — no stale divergence. A
+ * row is projected the same way {@link balance} does — no stale divergence. A
  * currency without a rule is static.
  */
 export const balances = query({
-  args: { subjectRef: v.string(), regen: regenMapArg },
-  returns: v.array(balanceEntry),
+  args: { regen: regenMapArgument, subjectRef: v.string() },
   handler: async (ctx, args) => {
     const now = Date.now();
     const regen = args.regen ?? [];
     const regenMap = new Map(
       Array.isArray(regen)
-        ? regen.map((entry): [string, RegenConfig] => [entry.currency, entry.regen])
+        ? regen.map((entry): [string, RegenConfig] => [
+            entry.currency,
+            entry.regen,
+          ])
         : Object.entries(regen),
     );
     const rows = await ctx.db
       .query("balances")
-      .withIndex("by_subject_currency", (q) => q.eq("subjectRef", args.subjectRef))
+      .withIndex("by_subject_currency", (q) =>
+        q.eq("subjectRef", args.subjectRef),
+      )
       .collect();
     return rows.map((row) => ({
+      amount: applyRegen(row, now, regenMap.get(row.currency)).amount,
       currency: row.currency,
-      amount: applyRegen(row.amount, row.lastRegenAt, now, regenMap.get(row.currency))
-        .amount,
     }));
   },
+  returns: v.array(balanceEntry),
 });
 
 /** Newest-first ledger entries for one currency, capped at `limit`. */
 export const history = query({
-  args: { subjectRef: v.string(), currency: v.string(), limit: v.number() },
-  returns: v.array(ledgerDoc),
+  args: { currency: v.string(), limit: v.number(), subjectRef: v.string() },
   handler: async (ctx, args) => {
     validateHistoryLimit(args.limit);
     const rows = await ctx.db
@@ -89,11 +99,14 @@ export const history = query({
       .order("desc")
       .take(args.limit);
     return rows.map((row) => ({
+      createdAt: row.createdAt,
       currency: row.currency,
       delta: row.delta,
+      ...(row.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: row.idempotencyKey }),
       reason: row.reason,
-      idempotencyKey: row.idempotencyKey,
-      createdAt: row.createdAt,
     }));
   },
+  returns: v.array(ledgerDocument),
 });
