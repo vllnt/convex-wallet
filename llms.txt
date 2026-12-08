@@ -53,7 +53,8 @@ writing code. The links below to `./` paths are files inside the installed packa
 
 ## Examples
 
-- [Example component wrapper](https://github.com/vllnt/convex-wallet/blob/main/example/convex/example.ts): Host-app wrapper functions (repository only)
+- [Example mutations](https://github.com/vllnt/convex-wallet/blob/main/example/convex/mutations.ts): Host-app wrapper mutations (repository only)
+- [Example queries](https://github.com/vllnt/convex-wallet/blob/main/example/convex/queries.ts): Host-app wrapper queries (repository only)
 - [Example tests](https://github.com/vllnt/convex-wallet/blob/main/example/convex/example.test.ts): Simulated usage coverage with `convex-test` (repository only)
 
 ## Optional

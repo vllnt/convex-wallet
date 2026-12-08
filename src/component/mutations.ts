@@ -1,7 +1,6 @@
-import { v } from "convex/values";
-import type { DataModel } from "./_generated/dataModel.js";
 import type { GenericMutationCtx } from "convex/server";
-import { mutation } from "./_generated/server.js";
+import { v } from "convex/values";
+
 import {
   applyRegen,
   assertNonEmpty,
@@ -12,31 +11,53 @@ import {
   IDEMPOTENCY_KEY_REUSED,
   INVALID_ARGUMENT,
   regenClockAfterDebit,
+  type RegenConfig,
 } from "../shared.js";
-import { maxArg, regenArg, spendResult } from "./validators.js";
+
+import type { DataModel, Doc } from "./_generated/dataModel.js";
+import { mutation } from "./_generated/server.js";
+import { maxArgument, regenArgument, spendResult } from "./validators.js";
 
 const balanceObject = v.object({ balance: v.number() });
 
 type MutCtx = GenericMutationCtx<DataModel>;
+type BalanceRow = Doc<"balances">;
+type IdempotencyScope = {
+  currency: string;
+  idempotencyKey: string;
+  subjectRef: string;
+};
+type Movement = {
+  amount: number;
+  now: number;
+  regen?: RegenConfig;
+};
+type Credit = Movement & {
+  currency: string;
+  max?: number;
+  subjectRef: string;
+};
+type LedgerLeg = {
+  currency: string;
+  delta: number;
+  idempotencyKey?: string;
+  reason: string;
+  subjectRef: string;
+};
 
 /**
  * Find the prior ledger row for a replayed `idempotencyKey`, scoped to this
  * exact `(subjectRef, currency)`. A key reused across different subjects or
  * currencies is independent — so a legitimate grant is never dropped.
  */
-async function findIdempotent(
-  ctx: MutCtx,
-  subjectRef: string,
-  currency: string,
-  idempotencyKey: string,
-) {
+async function findIdempotent(ctx: MutCtx, key: IdempotencyScope) {
   return ctx.db
     .query("ledger")
     .withIndex("by_idem", (q) =>
       q
-        .eq("subjectRef", subjectRef)
-        .eq("currency", currency)
-        .eq("idempotencyKey", idempotencyKey),
+        .eq("subjectRef", key.subjectRef)
+        .eq("currency", key.currency)
+        .eq("idempotencyKey", key.idempotencyKey),
     )
     .first();
 }
@@ -53,7 +74,8 @@ function clampToMax(
   max: number | undefined,
 ): number {
   const after = before + credit;
-  const clamped = max === undefined ? after : Math.max(before, Math.min(after, max));
+  const clamped =
+    max === undefined ? after : Math.max(before, Math.min(after, max));
   assertSafeBalance(clamped);
   return clamped;
 }
@@ -78,12 +100,12 @@ function assertBounded(name: string, value: string, max: number): void {
 }
 
 /**
- * Validate the string identifiers shared by every value-moving mutation:
+ * Check the string identifiers shared by every value-moving mutation:
  * non-empty, at most 256 UTF-16 code units (`.length`) for refs, `currency` and
  * `idempotencyKey`, at most 1024 for `reason`. Throws `INVALID_ARGUMENT`.
  */
 function assertIdentifiers(
-  args: { currency: string; reason: string; idempotencyKey?: string },
+  args: { currency: string; idempotencyKey?: string; reason: string },
   subjects: Record<string, string>,
 ): void {
   for (const [name, value] of Object.entries(subjects)) {
@@ -106,6 +128,140 @@ function assertSameDirection(seen: { delta: number }, debit: boolean): void {
   }
 }
 
+/** The balance row of `subjectRef` in `currency`, or `null` when it has none. */
+function balanceRow(ctx: MutCtx, subjectRef: string, currency: string) {
+  return ctx.db
+    .query("balances")
+    .withIndex("by_subject_currency", (q) =>
+      q.eq("subjectRef", subjectRef).eq("currency", currency),
+    )
+    .unique();
+}
+
+/**
+ * Whether `idempotencyKey` was already recorded for this `(subjectRef,
+ * currency)`, after checking the earlier call moved value the same way.
+ */
+async function isReplay(
+  ctx: MutCtx,
+  args: { currency: string; idempotencyKey?: string; subjectRef: string },
+  debit: boolean,
+): Promise<boolean> {
+  if (args.idempotencyKey === undefined) {
+    return false;
+  }
+  const seen = await findIdempotent(ctx, {
+    currency: args.currency,
+    idempotencyKey: args.idempotencyKey,
+    subjectRef: args.subjectRef,
+  });
+  if (seen === null) {
+    return false;
+  }
+  assertSameDirection(seen, debit);
+  return true;
+}
+
+/**
+ * Credit a subject (creating its row when `row` is `null`), clamped to `max`.
+ * Returns the new balance and the delta actually credited.
+ */
+async function creditRow(
+  ctx: MutCtx,
+  row: BalanceRow | null,
+  credit: Credit,
+): Promise<{ balance: number; delta: number }> {
+  if (row === null) {
+    const balance = clampToMax(0, credit.amount, credit.max);
+    await ctx.db.insert("balances", {
+      amount: balance,
+      currency: credit.currency,
+      lastRegenAt: credit.now,
+      lifetimeEarned: balance,
+      lifetimeSpent: 0,
+      subjectRef: credit.subjectRef,
+    });
+    return { balance, delta: balance };
+  }
+  const r = applyRegen(row, credit.now, credit.regen);
+  const balance = clampToMax(r.amount, credit.amount, credit.max);
+  const delta = balance - r.amount;
+  await ctx.db.patch("balances", row._id, {
+    amount: balance,
+    lastRegenAt: r.lastRegenAt,
+    lifetimeEarned: addToCounter(row.lifetimeEarned, delta),
+  });
+  return { balance, delta };
+}
+
+/**
+ * Debit `amount` from `row` after regen. When the balance is short, store any
+ * regen that accrued and return `ok: false` with the unchanged balance.
+ */
+async function debitRow(
+  ctx: MutCtx,
+  row: BalanceRow,
+  debit: Movement,
+): Promise<{ balance: number; ok: boolean }> {
+  const r = applyRegen(row, debit.now, debit.regen);
+  if (r.amount < debit.amount) {
+    if (r.amount !== row.amount || r.lastRegenAt !== row.lastRegenAt) {
+      await ctx.db.patch("balances", row._id, {
+        amount: r.amount,
+        lastRegenAt: r.lastRegenAt,
+      });
+    }
+    return { balance: r.amount, ok: false };
+  }
+  const balance = r.amount - debit.amount;
+  await ctx.db.patch("balances", row._id, {
+    amount: balance,
+    lastRegenAt: regenClockAfterDebit(r, debit.now, debit.regen),
+    lifetimeSpent: addToCounter(row.lifetimeSpent, debit.amount),
+  });
+  return { balance, ok: true };
+}
+
+/** Record one ledger row; a row without `idempotencyKey` is flagged `noKey`. */
+async function recordLedger(
+  ctx: MutCtx,
+  now: number,
+  leg: LedgerLeg,
+): Promise<void> {
+  await ctx.db.insert("ledger", {
+    createdAt: now,
+    currency: leg.currency,
+    delta: leg.delta,
+    ...(leg.idempotencyKey === undefined
+      ? { noKey: true }
+      : { idempotencyKey: leg.idempotencyKey }),
+    reason: leg.reason,
+    subjectRef: leg.subjectRef,
+  });
+}
+
+/** Credit the receiver of a transfer (clamped to `max`) and ledger its leg. */
+async function creditReceiver(
+  ctx: MutCtx,
+  now: number,
+  args: Omit<Credit, "now" | "subjectRef"> & { reason: string; toRef: string },
+): Promise<void> {
+  const toRow = await balanceRow(ctx, args.toRef, args.currency);
+  const credit = { ...args, now, subjectRef: args.toRef };
+  const { delta } = await creditRow(ctx, toRow, credit);
+  await recordLedger(ctx, now, {
+    currency: args.currency,
+    delta,
+    reason: args.reason,
+    subjectRef: args.toRef,
+  });
+}
+
+/** The `INSUFFICIENT` result of a spend or transfer, with the current balance. */
+function insufficient(balance: number) {
+  return { balance, code: "INSUFFICIENT" as const, ok: false };
+}
+
 /**
  * Credit `amount` of `currency` to `subjectRef`. When `idempotencyKey` is
  * supplied and already recorded for this `(subjectRef, currency)`, this is a
@@ -116,79 +272,31 @@ function assertSameDirection(seen: { delta: number }, debit: boolean): void {
  */
 export const earn = mutation({
   args: {
-    subjectRef: v.string(),
-    currency: v.string(),
     amount: v.number(),
-    reason: v.string(),
+    currency: v.string(),
     idempotencyKey: v.optional(v.string()),
-    regen: regenArg,
-    max: maxArg,
+    max: maxArgument,
+    reason: v.string(),
+    regen: regenArgument,
+    subjectRef: v.string(),
   },
-  returns: balanceObject,
   handler: async (ctx, args) => {
     assertIdentifiers(args, { subjectRef: args.subjectRef });
     assertPositiveAmount(args.amount);
     assertValidMax(args.max);
     const now = Date.now();
-    const row = await ctx.db
-      .query("balances")
-      .withIndex("by_subject_currency", (q) =>
-        q.eq("subjectRef", args.subjectRef).eq("currency", args.currency),
-      )
-      .unique();
-
-    let balance: number;
-    let delta: number;
-    if (row === null) {
-      // No balance row → no recorded key for it can exist, so the idempotency
-      // check is unnecessary: this is always a first credit.
-      balance = clampToMax(0, args.amount, args.max);
-      delta = balance;
-      await ctx.db.insert("balances", {
-        subjectRef: args.subjectRef,
-        currency: args.currency,
-        amount: balance,
-        lastRegenAt: now,
-        lifetimeEarned: balance,
-        lifetimeSpent: 0,
-      });
-    } else {
-      if (args.idempotencyKey !== undefined) {
-        const seen = await findIdempotent(
-          ctx,
-          args.subjectRef,
-          args.currency,
-          args.idempotencyKey,
-        );
-        if (seen !== null) {
-          assertSameDirection(seen, false);
-          // Replay: return the current (regen-aware) balance, no double-credit.
-          return {
-            balance: applyRegen(row.amount, row.lastRegenAt, now, args.regen).amount,
-          };
-        }
-      }
-      const r = applyRegen(row.amount, row.lastRegenAt, now, args.regen);
-      balance = clampToMax(r.amount, args.amount, args.max);
-      delta = balance - r.amount;
-      await ctx.db.patch("balances", row._id, {
-        amount: balance,
-        lastRegenAt: r.lastRegenAt,
-        lifetimeEarned: addToCounter(row.lifetimeEarned, delta),
-      });
+    const row = await balanceRow(ctx, args.subjectRef, args.currency);
+    // No balance row → no recorded key for it can exist, so the idempotency
+    // check is unnecessary: this is always a first credit.
+    if (row !== null && (await isReplay(ctx, args, false))) {
+      // Replay: return the current (regen-aware) balance, no double-credit.
+      return { balance: applyRegen(row, now, args.regen).amount };
     }
-
-    await ctx.db.insert("ledger", {
-      subjectRef: args.subjectRef,
-      currency: args.currency,
-      delta,
-      reason: args.reason,
-      idempotencyKey: args.idempotencyKey,
-      createdAt: now,
-      noKey: args.idempotencyKey === undefined ? true : undefined,
-    });
+    const { balance, delta } = await creditRow(ctx, row, { ...args, now });
+    await recordLedger(ctx, now, { ...args, delta });
     return { balance };
   },
+  returns: balanceObject,
 });
 
 /**
@@ -200,70 +308,33 @@ export const earn = mutation({
  */
 export const spend = mutation({
   args: {
-    subjectRef: v.string(),
-    currency: v.string(),
     amount: v.number(),
-    reason: v.string(),
+    currency: v.string(),
     idempotencyKey: v.optional(v.string()),
-    regen: regenArg,
+    reason: v.string(),
+    regen: regenArgument,
+    subjectRef: v.string(),
   },
-  returns: spendResult,
   handler: async (ctx, args) => {
     assertIdentifiers(args, { subjectRef: args.subjectRef });
     assertPositiveAmount(args.amount);
     const now = Date.now();
-    const row = await ctx.db
-      .query("balances")
-      .withIndex("by_subject_currency", (q) =>
-        q.eq("subjectRef", args.subjectRef).eq("currency", args.currency),
-      )
-      .unique();
+    const row = await balanceRow(ctx, args.subjectRef, args.currency);
     if (row === null) {
-      return { ok: false, balance: 0, code: "INSUFFICIENT" as const };
+      return insufficient(0);
     }
-    if (args.idempotencyKey !== undefined) {
-      const seen = await findIdempotent(
-        ctx,
-        args.subjectRef,
-        args.currency,
-        args.idempotencyKey,
-      );
-      if (seen !== null) {
-        assertSameDirection(seen, true);
-        // Replay: return the current (regen-aware) balance, no double-debit.
-        return {
-          ok: true,
-          balance: applyRegen(row.amount, row.lastRegenAt, now, args.regen).amount,
-        };
-      }
+    if (await isReplay(ctx, args, true)) {
+      // Replay: return the current (regen-aware) balance, no double-debit.
+      return { balance: applyRegen(row, now, args.regen).amount, ok: true };
     }
-    const r = applyRegen(row.amount, row.lastRegenAt, now, args.regen);
-    if (r.amount < args.amount) {
-      if (r.amount !== row.amount || r.lastRegenAt !== row.lastRegenAt) {
-        await ctx.db.patch("balances", row._id, {
-          amount: r.amount,
-          lastRegenAt: r.lastRegenAt,
-        });
-      }
-      return { ok: false, balance: r.amount, code: "INSUFFICIENT" as const };
+    const debit = await debitRow(ctx, row, { ...args, now });
+    if (!debit.ok) {
+      return insufficient(debit.balance);
     }
-    const balance = r.amount - args.amount;
-    await ctx.db.patch("balances", row._id, {
-      amount: balance,
-      lastRegenAt: regenClockAfterDebit(r, now, args.regen),
-      lifetimeSpent: addToCounter(row.lifetimeSpent, args.amount),
-    });
-    await ctx.db.insert("ledger", {
-      subjectRef: args.subjectRef,
-      currency: args.currency,
-      delta: -args.amount,
-      reason: args.reason,
-      idempotencyKey: args.idempotencyKey,
-      createdAt: now,
-      noKey: args.idempotencyKey === undefined ? true : undefined,
-    });
-    return { ok: true, balance };
+    await recordLedger(ctx, now, { ...args, delta: -args.amount });
+    return { balance: debit.balance, ok: true };
   },
+  returns: spendResult,
 });
 
 /**
@@ -277,100 +348,40 @@ export const spend = mutation({
  */
 export const transfer = mutation({
   args: {
-    fromRef: v.string(),
-    toRef: v.string(),
-    currency: v.string(),
     amount: v.number(),
+    currency: v.string(),
+    fromRef: v.string(),
+    max: maxArgument,
     reason: v.string(),
-    regen: regenArg,
-    max: maxArg,
+    regen: regenArgument,
+    toRef: v.string(),
   },
-  returns: spendResult,
   handler: async (ctx, args) => {
     assertIdentifiers(args, { fromRef: args.fromRef, toRef: args.toRef });
     assertPositiveAmount(args.amount);
     assertValidMax(args.max);
     const now = Date.now();
-    const fromRow = await ctx.db
-      .query("balances")
-      .withIndex("by_subject_currency", (q) =>
-        q.eq("subjectRef", args.fromRef).eq("currency", args.currency),
-      )
-      .unique();
+    const fromRow = await balanceRow(ctx, args.fromRef, args.currency);
     if (args.fromRef === args.toRef) {
       const current =
-        fromRow === null
-          ? 0
-          : applyRegen(fromRow.amount, fromRow.lastRegenAt, now, args.regen).amount;
-      return { ok: false, balance: current, code: "SELF_TRANSFER" as const };
+        fromRow === null ? 0 : applyRegen(fromRow, now, args.regen).amount;
+      return { balance: current, code: "SELF_TRANSFER" as const, ok: false };
     }
     if (fromRow === null) {
-      return { ok: false, balance: 0, code: "INSUFFICIENT" as const };
+      return insufficient(0);
     }
-    const fromR = applyRegen(fromRow.amount, fromRow.lastRegenAt, now, args.regen);
-    if (fromR.amount < args.amount) {
-      if (
-        fromR.amount !== fromRow.amount ||
-        fromR.lastRegenAt !== fromRow.lastRegenAt
-      ) {
-        await ctx.db.patch("balances", fromRow._id, {
-          amount: fromR.amount,
-          lastRegenAt: fromR.lastRegenAt,
-        });
-      }
-      return { ok: false, balance: fromR.amount, code: "INSUFFICIENT" as const };
+    const debit = await debitRow(ctx, fromRow, { ...args, now });
+    if (!debit.ok) {
+      return insufficient(debit.balance);
     }
-    const fromBalance = fromR.amount - args.amount;
-    await ctx.db.patch("balances", fromRow._id, {
-      amount: fromBalance,
-      lastRegenAt: regenClockAfterDebit(fromR, now, args.regen),
-      lifetimeSpent: addToCounter(fromRow.lifetimeSpent, args.amount),
-    });
-    await ctx.db.insert("ledger", {
-      subjectRef: args.fromRef,
+    await recordLedger(ctx, now, {
       currency: args.currency,
       delta: -args.amount,
       reason: args.reason,
-      createdAt: now,
-      noKey: true,
+      subjectRef: args.fromRef,
     });
-
-    const toRow = await ctx.db
-      .query("balances")
-      .withIndex("by_subject_currency", (q) =>
-        q.eq("subjectRef", args.toRef).eq("currency", args.currency),
-      )
-      .unique();
-    let receiverDelta: number;
-    if (toRow === null) {
-      const credited = clampToMax(0, args.amount, args.max);
-      receiverDelta = credited;
-      await ctx.db.insert("balances", {
-        subjectRef: args.toRef,
-        currency: args.currency,
-        amount: credited,
-        lastRegenAt: now,
-        lifetimeEarned: credited,
-        lifetimeSpent: 0,
-      });
-    } else {
-      const toR = applyRegen(toRow.amount, toRow.lastRegenAt, now, args.regen);
-      const credited = clampToMax(toR.amount, args.amount, args.max);
-      receiverDelta = credited - toR.amount;
-      await ctx.db.patch("balances", toRow._id, {
-        amount: credited,
-        lastRegenAt: toR.lastRegenAt,
-        lifetimeEarned: addToCounter(toRow.lifetimeEarned, receiverDelta),
-      });
-    }
-    await ctx.db.insert("ledger", {
-      subjectRef: args.toRef,
-      currency: args.currency,
-      delta: receiverDelta,
-      reason: args.reason,
-      createdAt: now,
-      noKey: true,
-    });
-    return { ok: true, balance: fromBalance };
+    await creditReceiver(ctx, now, args);
+    return { balance: debit.balance, ok: true };
   },
+  returns: spendResult,
 });

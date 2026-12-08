@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 // The npm tarball must carry the version-matched docs that coding agents read
@@ -45,22 +46,26 @@ describe("npm tarball", () => {
   });
 
   it("ships every docs/*.md file", () => {
-    const docs = execFileSync("git", ["ls-files", "docs/*.md"], {
+    const documents = execFileSync("git", ["ls-files", "docs/*.md"], {
       encoding: "utf8",
     })
       .split("\n")
       .filter(Boolean);
-    expect(docs.length).toBeGreaterThan(0);
-    for (const path of docs) expect(files).toContain(path);
+    expect(documents.length).toBeGreaterThan(0);
+    for (const path of documents) expect(files).toContain(path);
   });
 
   it("ships no contributor-only files or tests", () => {
-    const leaked = files.filter((path) => FORBIDDEN.some((re) => re.test(path)));
+    const leaked = files.filter((path) =>
+      FORBIDDEN.some((re) => re.test(path)),
+    );
     expect(leaked).toEqual([]);
   });
 
   it("resolves every relative llms.txt link inside the tarball", () => {
-    const links = [...readFileSync("llms.txt", "utf8").matchAll(/\]\(([^)]+)\)/g)]
+    const links = [
+      ...readFileSync("llms.txt", "utf8").matchAll(/\]\(([^)]+)\)/g),
+    ]
       .map((match) => match[1])
       .filter((href) => !/^[a-z]+:/i.test(href));
     expect(links.length).toBeGreaterThan(0);

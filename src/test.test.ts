@@ -3,6 +3,7 @@ import { componentsGeneric, defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
+
 import { Wallet } from "./client/index.js";
 import type { ComponentApi } from "./component/_generated/component.js";
 import { register } from "./test.js";
@@ -19,12 +20,12 @@ const hostSchema = defineSchema({
 const hostModules = import.meta.glob("./component/**/*.ts");
 
 /**
- * Host codegen types `components` exactly this way: the runtime value is
+ * Host codegen types `components` this way: the runtime value is
  * `componentsGeneric()`, declared with one `ComponentApi` per mount.
  */
 const components = componentsGeneric() as unknown as {
-  wallet: ComponentApi<"wallet">;
   otherWallet: ComponentApi<"otherWallet">;
+  wallet: ComponentApi<"wallet">;
 };
 
 test("register accepts a host app's convexTest instance and keeps its data model", async () => {

@@ -3,35 +3,46 @@ import type {
   FunctionReference,
   FunctionReturnType,
 } from "convex/server";
+
+import { DEFAULT_HISTORY_LIMIT } from "../shared.js";
+
 import type {
   BalanceEntry,
   CurrencyConfig,
-  ErrorCode,
   LedgerEntry,
   RegenConfig,
   SpendResult,
   WalletOptions,
 } from "./types.js";
-import { DEFAULT_HISTORY_LIMIT } from "../shared.js";
+
+/** `{ idempotencyKey }` when the caller passed one, `{}` otherwise. */
+function keyArgument(options: { idempotencyKey?: string }): {
+  idempotencyKey?: string;
+} {
+  return options.idempotencyKey === undefined
+    ? {}
+    : { idempotencyKey: options.idempotencyKey };
+}
 
 /**
  * The wallet component's function references, as exposed on the host via
  * `components.wallet` (or the name passed to `app.use`). Pass it to
  * `new Wallet(...)`.
  */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the emitted .d.ts; changing it waits for the next major
 export interface WalletComponent {
   mutations: {
     earn: FunctionReference<
       "mutation",
       "internal",
       {
-        subjectRef: string;
-        currency: string;
         amount: number;
-        reason: string;
+        currency: string;
         idempotencyKey?: string;
-        regen?: RegenConfig;
         max?: number;
+        reason: string;
+        regen?: RegenConfig;
+        subjectRef: string;
       },
       { balance: number }
     >;
@@ -39,12 +50,12 @@ export interface WalletComponent {
       "mutation",
       "internal",
       {
-        subjectRef: string;
-        currency: string;
         amount: number;
-        reason: string;
+        currency: string;
         idempotencyKey?: string;
+        reason: string;
         regen?: RegenConfig;
+        subjectRef: string;
       },
       SpendResult
     >;
@@ -52,13 +63,13 @@ export interface WalletComponent {
       "mutation",
       "internal",
       {
-        fromRef: string;
-        toRef: string;
-        currency: string;
         amount: number;
+        currency: string;
+        fromRef: string;
+        max?: number;
         reason: string;
         regen?: RegenConfig;
-        max?: number;
+        toRef: string;
       },
       SpendResult
     >;
@@ -67,37 +78,41 @@ export interface WalletComponent {
     balance: FunctionReference<
       "query",
       "internal",
-      { subjectRef: string; currency: string; regen?: RegenConfig },
+      { currency: string; regen?: RegenConfig; subjectRef: string },
       number
     >;
     balances: FunctionReference<
       "query",
       "internal",
       {
-        subjectRef: string;
         regen?:
-          | { currency: string; regen: RegenConfig }[]
-          | Record<string, RegenConfig>;
+          | Record<string, RegenConfig>
+          | { currency: string; regen: RegenConfig }[];
+        subjectRef: string;
       },
       BalanceEntry[]
     >;
     history: FunctionReference<
       "query",
       "internal",
-      { subjectRef: string; currency: string; limit: number },
+      { currency: string; limit: number; subjectRef: string },
       LedgerEntry[]
     >;
   };
 }
 
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the emitted .d.ts; changing it waits for the next major
 interface RunQueryCtx {
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- type parameter name ships in dist/client/index.d.ts; this change renames nothing there
   runQuery<Q extends FunctionReference<"query", "internal">>(
     reference: Q,
     args: FunctionArgs<Q>,
   ): Promise<FunctionReturnType<Q>>;
 }
 
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the emitted .d.ts; changing it waits for the next major
 interface RunMutationCtx {
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- type parameter name ships in dist/client/index.d.ts; this change renames nothing there
   runMutation<M extends FunctionReference<"mutation", "internal">>(
     reference: M,
     args: FunctionArgs<M>,
@@ -127,30 +142,31 @@ export class Wallet {
     options: WalletOptions = {},
   ) {
     this.currencies = options.currencies ?? {};
-    this.defaultHistoryLimit = options.defaultHistoryLimit ?? DEFAULT_HISTORY_LIMIT;
+    this.defaultHistoryLimit =
+      options.defaultHistoryLimit ?? DEFAULT_HISTORY_LIMIT;
   }
 
-  private regenFor(currency: string): RegenConfig | undefined {
-    return this.currencies[currency]?.regen;
+  private regenFor(currency: string): { regen?: RegenConfig } {
+    const regen = this.currencies[currency]?.regen;
+    return regen === undefined ? {} : { regen };
   }
 
-  private maxFor(currency: string): number | undefined {
-    return this.currencies[currency]?.max;
+  private maxFor(currency: string): { max?: number } {
+    const max = this.currencies[currency]?.max;
+    return max === undefined ? {} : { max };
   }
 
+  // eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, whose text this change keeps as is
   /**
    * The per-currency regen rules for the multi-currency {@link balances} read,
    * as a list: a currency is an opaque string and need not be a valid Convex
    * object field name (non-ASCII, leading `$`), so it is never used as a key.
    */
-  private regenList(): { currency: string; regen: RegenConfig }[] | undefined {
-    const out: { currency: string; regen: RegenConfig }[] = [];
-    for (const [currency, config] of Object.entries(this.currencies)) {
-      if (config.regen !== undefined) {
-        out.push({ currency, regen: config.regen });
-      }
-    }
-    return out.length === 0 ? undefined : out;
+  private regenList(): { regen?: { currency: string; regen: RegenConfig }[] } {
+    const out = Object.entries(this.currencies).flatMap(([currency, config]) =>
+      config.regen === undefined ? [] : [{ currency, regen: config.regen }],
+    );
+    return out.length === 0 ? {} : { regen: out };
   }
 
   /**
@@ -162,22 +178,24 @@ export class Wallet {
    * `INVALID_ARGUMENT` covers empty strings and values over the length limits:
    * 256 for identifiers and keys, 1024 for `reason`, in UTF-16 code units.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   earn(
     ctx: RunMutationCtx,
     subjectRef: string,
     currency: string,
     amount: number,
     reason: string,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- parameter name ships in dist/client/index.d.ts; this change renames nothing there
     opts: { idempotencyKey?: string } = {},
   ): Promise<{ balance: number }> {
     return ctx.runMutation(this.component.mutations.earn, {
-      subjectRef,
-      currency,
       amount,
+      currency,
+      ...keyArgument(opts),
+      ...this.maxFor(currency),
       reason,
-      idempotencyKey: opts.idempotencyKey,
-      regen: this.regenFor(currency),
-      max: this.maxFor(currency),
+      ...this.regenFor(currency),
+      subjectRef,
     });
   }
 
@@ -189,6 +207,7 @@ export class Wallet {
    * Same errors as {@link Wallet.earn}: an `idempotencyKey` over 256 UTF-16
    * code units throws `INVALID_ARGUMENT`.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   grant(
     ctx: RunMutationCtx,
     subjectRef: string,
@@ -197,7 +216,9 @@ export class Wallet {
     reason: string,
     idempotencyKey: string,
   ): Promise<{ balance: number }> {
-    return this.earn(ctx, subjectRef, currency, amount, reason, { idempotencyKey });
+    return this.earn(ctx, subjectRef, currency, amount, reason, {
+      idempotencyKey,
+    });
   }
 
   /**
@@ -211,21 +232,23 @@ export class Wallet {
    * `INVALID_ARGUMENT` covers empty strings and values over the length limits:
    * 256 for identifiers and keys, 1024 for `reason`, in UTF-16 code units.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   spend(
     ctx: RunMutationCtx,
     subjectRef: string,
     currency: string,
     amount: number,
     reason: string,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- parameter name ships in dist/client/index.d.ts; this change renames nothing there
     opts: { idempotencyKey?: string } = {},
   ): Promise<SpendResult> {
     return ctx.runMutation(this.component.mutations.spend, {
-      subjectRef,
-      currency,
       amount,
+      currency,
+      ...keyArgument(opts),
       reason,
-      idempotencyKey: opts.idempotencyKey,
-      regen: this.regenFor(currency),
+      ...this.regenFor(currency),
+      subjectRef,
     });
   }
 
@@ -238,6 +261,7 @@ export class Wallet {
    * `INVALID_ARGUMENT` covers empty strings and values over the length limits:
    * 256 for identifiers and keys, 1024 for `reason`, in UTF-16 code units.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   transfer(
     ctx: RunMutationCtx,
     fromRef: string,
@@ -247,13 +271,13 @@ export class Wallet {
     reason: string,
   ): Promise<SpendResult> {
     return ctx.runMutation(this.component.mutations.transfer, {
-      fromRef,
-      toRef,
-      currency,
       amount,
+      currency,
+      fromRef,
+      ...this.maxFor(currency),
       reason,
-      regen: this.regenFor(currency),
-      max: this.maxFor(currency),
+      ...this.regenFor(currency),
+      toRef,
     });
   }
 
@@ -262,11 +286,15 @@ export class Wallet {
    * projected regen is not written until the next mutation. Throws
    * `INVALID_REGEN` when an invalid regen rule applies to an existing row.
    */
-  balance(ctx: RunQueryCtx, subjectRef: string, currency: string): Promise<number> {
+  balance(
+    ctx: RunQueryCtx,
+    subjectRef: string,
+    currency: string,
+  ): Promise<number> {
     return ctx.runQuery(this.component.queries.balance, {
-      subjectRef,
       currency,
-      regen: this.regenFor(currency),
+      ...this.regenFor(currency),
+      subjectRef,
     });
   }
 
@@ -276,8 +304,8 @@ export class Wallet {
    */
   balances(ctx: RunQueryCtx, subjectRef: string): Promise<BalanceEntry[]> {
     return ctx.runQuery(this.component.queries.balances, {
+      ...this.regenList(),
       subjectRef,
-      regen: this.regenList(),
     });
   }
 
@@ -286,6 +314,7 @@ export class Wallet {
    * (default `defaultHistoryLimit`). Throws `INVALID_LIMIT` unless `limit` is
    * an integer from 1 through 1000.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   history(
     ctx: RunQueryCtx,
     subjectRef: string,
@@ -293,18 +322,18 @@ export class Wallet {
     limit?: number,
   ): Promise<LedgerEntry[]> {
     return ctx.runQuery(this.component.queries.history, {
-      subjectRef,
       currency,
       limit: limit ?? this.defaultHistoryLimit,
+      subjectRef,
     });
   }
 }
 
-export type {
-  BalanceEntry,
-  ErrorCode,
-  LedgerEntry,
-  RegenConfig,
-  SpendResult,
-  WalletOptions,
-};
+export {
+  type BalanceEntry,
+  type ErrorCode,
+  type LedgerEntry,
+  type RegenConfig,
+  type SpendResult,
+  type WalletOptions,
+} from "./types.js";

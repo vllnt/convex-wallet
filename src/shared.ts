@@ -27,9 +27,9 @@ export const DEFAULT_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 /** Stable, code-tagged failure reasons returned on the `code` field of a result. */
 export const ERROR_CODES = {
   /** A spend/transfer was short of funds. */
-  INSUFFICIENT: "INSUFFICIENT",
+  insufficient: "INSUFFICIENT",
   /** A transfer named the same subject as sender and receiver. */
-  SELF_TRANSFER: "SELF_TRANSFER",
+  selfTransfer: "SELF_TRANSFER",
 } as const;
 
 /**
@@ -56,13 +56,14 @@ export type SubjectRef = string;
  * Time-regen rule for an energy-style currency: gain `amount` units every
  * `intervalMs`, never exceeding `cap`. Coin/gem-style currencies omit it.
  */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the emitted .d.ts; changing it waits for the next major
 export interface RegenConfig {
   /** Units gained per whole `intervalMs`. Must be finite and > 0. */
   amount: number;
-  /** Milliseconds per regen tick. Must be finite and > 0. */
-  intervalMs: number;
   /** Regen stops at this balance. Must be finite and > 0. */
   cap: number;
+  /** Milliseconds per regen tick. Must be finite and > 0. */
+  intervalMs: number;
 }
 
 /**
@@ -83,8 +84,8 @@ export const BALANCE_OVERFLOW = "BALANCE_OVERFLOW";
 
 /**
  * Thrown when an `idempotencyKey` already recorded for a `(subjectRef,
- * currency)` by a credit is reused on a debit, or the reverse. Silently
- * treating it as a replay would drop the second operation.
+ * currency)` by a credit is reused on a debit, or the reverse. Treating
+ * it as a replay without an error would drop the second operation.
  */
 export const IDEMPOTENCY_KEY_REUSED = "IDEMPOTENCY_KEY_REUSED";
 
@@ -118,17 +119,24 @@ export function assertSafeBalance(value: number): void {
  * Guard every value-moving entry point. Rejects non-finite (`NaN`, `Infinity`),
  * non-positive (`0`, negative) and above-`Number.MAX_SAFE_INTEGER` amounts - a
  * negative `spend` would otherwise MINT funds, `NaN` would corrupt a balance,
- * and past 2^53 doubles silently lose precision. Throws `INVALID_AMOUNT`.
+ * and past 2^53 doubles lose precision. Throws `INVALID_AMOUNT`.
  * Fractional amounts are accepted; hosts should use integer minor units.
  *
  * @param amount - the caller-supplied amount to credit or debit.
  * @throws when `amount` is not a finite number in `(0, 2^53 - 1]`.
  */
 export function assertPositiveAmount(amount: number): void {
-  if (!Number.isFinite(amount) || amount <= 0 || amount > Number.MAX_SAFE_INTEGER) {
+  if (
+    !Number.isFinite(amount) ||
+    amount <= 0 ||
+    amount > Number.MAX_SAFE_INTEGER
+  ) {
     throw new Error(INVALID_AMOUNT);
   }
 }
+
+/** A stored balance and the epoch ms its regen clock last moved. */
+export type RegenState = { amount: number; lastRegenAt: number };
 
 /**
  * Pure, deterministic lazy regen. Given a `stored` balance last touched at
@@ -141,24 +149,24 @@ export function assertPositiveAmount(amount: number): void {
  * - `ticks = floor((now - lastRegenAt) / intervalMs)`; zero ticks → unchanged
  *   (the clock pointer does not advance until a whole tick elapses).
  * - Otherwise grant `ticks * amount`, clamped to `cap` (never above `cap`,
- *   never below `stored`), and advance `lastRegenAt` by exactly the ticks
+ *   never below `stored`), and advance `lastRegenAt` by the whole ticks
  *   consumed so partial-interval progress is preserved. Because
  *   `lastRegenAt + ticks * intervalMs <= now`, the pointer never passes `now`.
  * - A `cap` above `Number.MAX_SAFE_INTEGER` acts as `Number.MAX_SAFE_INTEGER`,
  *   so regen never carries a balance past 2^53 - 1.
  *
- * @param stored - the persisted balance.
- * @param lastRegenAt - epoch ms the balance was last reconciled.
+ * @param balance - the persisted `amount` and the epoch ms `lastRegenAt` it
+ *   was last reconciled at.
  * @param now - current epoch ms (read server-side via `Date.now()`).
  * @param regen - optional regen rule; when absent the balance is static.
  * @returns the projected `{ amount, lastRegenAt }`.
  */
 export function applyRegen(
-  stored: number,
-  lastRegenAt: number,
+  balance: RegenState,
   now: number,
   regen?: RegenConfig,
-): { amount: number; lastRegenAt: number } {
+): RegenState {
+  const { amount: stored, lastRegenAt } = balance;
   if (regen === undefined || now <= lastRegenAt) {
     return { amount: stored, lastRegenAt };
   }
@@ -176,7 +184,10 @@ export function applyRegen(
   return ticks === 0
     ? { amount: stored, lastRegenAt }
     : {
-        amount: Math.max(stored, Math.min(regenCap(regen), stored + ticks * regen.amount)),
+        amount: Math.max(
+          stored,
+          Math.min(regenCap(regen), stored + ticks * regen.amount),
+        ),
         lastRegenAt: lastRegenAt + ticks * regen.intervalMs,
       };
 }

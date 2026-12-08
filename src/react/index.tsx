@@ -7,8 +7,9 @@
  * deps: a backend-only consumer pulls none of this code.
  */
 
-import type { FunctionReference } from "convex/server";
 import { useQuery } from "convex/react";
+import type { FunctionReference } from "convex/server";
+
 import type { BalanceEntry } from "../client/types.js";
 
 /**
@@ -22,10 +23,10 @@ export function useBalance(
   balanceRef: FunctionReference<
     "query",
     "public",
-    { subjectRef: string; currency: string },
+    { currency: string; subjectRef: string },
     number
   >,
-  args: { subjectRef: string; currency: string },
+  args: { currency: string; subjectRef: string },
 ): number | undefined {
   return useQuery(balanceRef, args);
 }
